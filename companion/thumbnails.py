@@ -1,27 +1,36 @@
 #!/usr/bin/env python3
 """
-Ghost-Tab OS — Visual Thumbnail & Domain Favicon Cache
-Fetches crisp 16:9 preview images (360x202 JPEG, ~12-18 KB each) for Ghost-Tabs:
-  - YouTube (watch, shorts, youtu.be) -> direct mqdefault.jpg / hqdefault.jpg
-  - X / Twitter status URLs           -> X Syndication API media/avatar preview
-  - Articles / News / Shops / General -> og:image / twitter:image + readable excerpt
-  - Local disk cache in ~/.tab-os/thumbs/ & ~/.tab-os/favicons/ -> loads in < 2ms!
+Ghost-Tab OS — Visual Thumbnail, Real Headless Screenshot & Domain Favicon Engine
+Creates crisp 16:9 (480x270) real preview images for Ghost-Tabs on macOS, Windows & Linux:
+  1. YouTube (watch, shorts, youtu.be)  -> direct HD thumbnail (hqdefault/mqdefault)
+  2. X / Twitter status URLs            -> X Syndication API media/poster + tweet text
+  3. General Webpages                   -> REAL rendered webpage screenshot via local Headless Chromium
+                                           (auto-detected Chrome / Brave / Edge / Chromium) with
+                                           blank/error-page quality gate + og:image fallback!
+  4. Chrome Extension Bridge            -> receives 100% live pixel-exact WebP screenshots directly
+                                           from chrome.tabs.captureVisibleTab() (even behind logins!).
 """
 
 from __future__ import annotations
 
 import concurrent.futures
+import glob
 import html
 import io
 import json
+import os
+import platform
 import re
+import shutil
 import ssl
+import subprocess
+import tempfile
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageStat
 
 from vault import DATA_DIR, extract_domain, get_conn, url_hash
 
@@ -32,12 +41,68 @@ _INSECURE_SSL = ssl.create_default_context()
 _INSECURE_SSL.check_hostname = False
 _INSECURE_SSL.verify_mode = ssl.CERT_NONE
 
-_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+_CHROMIUM_BIN_CACHE: str | None = None
 
 
 def ensure_thumb_dirs() -> None:
     THUMBS_DIR.mkdir(parents=True, exist_ok=True)
     FAV_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def find_chromium_binary() -> str:
+    """Auto-detects an installed Chromium-based browser on macOS, Windows, or Linux."""
+    global _CHROMIUM_BIN_CACHE
+    if _CHROMIUM_BIN_CACHE is not None:
+        return _CHROMIUM_BIN_CACHE
+
+    sys_name = platform.system().lower()
+    candidates: list[str] = []
+
+    if sys_name == "darwin":
+        # Prefer standalone Chromium for Testing if present (avoids any profile lock with running Chrome)
+        candidates.extend(
+            sorted(
+                glob.glob(str(Path.home() / ".hermes/tools/chromium-*/chrome-mac*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")),
+                reverse=True,
+            )
+        )
+        candidates.extend(
+            sorted(
+                glob.glob(str(Path.home() / "Library/Caches/ms-playwright/chromium-*/chrome-mac*/Chromium.app/Contents/MacOS/Chromium")),
+                reverse=True,
+            )
+        )
+        candidates.extend(
+            [
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            ]
+        )
+    elif sys_name == "windows":
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        prog_files = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+        prog_x86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
+        candidates.extend(
+            [
+                rf"{prog_files}\Google\Chrome\Application\chrome.exe",
+                rf"{prog_x86}\Google\Chrome\Application\chrome.exe",
+                rf"{local_app}\Google\Chrome\Application\chrome.exe",
+                rf"{prog_files}\Microsoft\Edge\Application\msedge.exe",
+                rf"{prog_x86}\Microsoft\Edge\Application\msedge.exe",
+                rf"{prog_files}\BraveSoftware\Brave-Browser\Application\brave.exe",
+            ]
+        )
+    else:
+        for name in ("google-chrome", "chromium", "chromium-browser", "brave-browser", "microsoft-edge"):
+            found = shutil.which(name)
+            if found:
+                candidates.append(found)
+
+    _CHROMIUM_BIN_CACHE = next((c for c in candidates if c and Path(c).is_file()), "")
+    return _CHROMIUM_BIN_CACHE
 
 
 def _get(url: str, timeout: float = 5.0, max_bytes: int = 1_500_000, insecure: bool = False) -> tuple[bytes, str]:
@@ -55,7 +120,7 @@ def _get(url: str, timeout: float = 5.0, max_bytes: int = 1_500_000, insecure: b
         return resp.read(max_bytes), ctype
 
 
-def _save_thumb_jpeg(raw: bytes, dest: Path) -> bool:
+def _save_thumb_jpeg(raw: bytes, dest: Path, top_biased: bool = False, min_kb: float = 1.5) -> bool:
     if not raw or len(raw) < 400:
         return False
     head = raw[:32].lstrip().lower()
@@ -67,14 +132,75 @@ def _save_thumb_jpeg(raw: bytes, dest: Path) -> bool:
         if im.width < 60 or im.height < 40:
             return False
         rgb = im.convert("RGB")
-        # Smart 16:9 center-crop to 384x216 (~14 KB crisp JPEG)
-        fitted = ImageOps.fit(rgb, (384, 216), method=Image.LANCZOS, centering=(0.5, 0.35))
+        centering = (0.5, 0.0) if top_biased else (0.5, 0.35)
+        fitted = ImageOps.fit(rgb, (480, 270), method=Image.LANCZOS, centering=centering)
+
+        # Quality gate for headless screenshots: reject mostly blank/white error pages
+        if min_kb >= 6.0:
+            stat = ImageStat.Stat(fitted.convert("L"))
+            # Uniform white/black/grey error screen has very low std-dev or tiny JPEG payload
+            if stat.stddev[0] < 16.0:
+                return False
+
+        buf = io.BytesIO()
+        fitted.save(buf, format="JPEG", quality=84, optimize=True)
+        out_bytes = buf.getvalue()
+        if len(out_bytes) < int(min_kb * 1024):
+            return False
+
         tmp = dest.with_suffix(".tmp")
-        fitted.save(tmp, format="JPEG", quality=80, optimize=True)
+        tmp.write_bytes(out_bytes)
         tmp.replace(dest)
         return True
     except Exception:
         return False
+
+
+def capture_headless_screenshot(url: str, dest: Path, timeout: float = 11.0) -> bool:
+    """
+    Captures a real rendered webpage screenshot via local Headless Chromium.
+    Uses a temporary isolated user-data-dir so it never conflicts with active browser profiles,
+    and rejects blank/bot-block error screens via the quality gate.
+    """
+    chrome_bin = find_chromium_binary()
+    if not chrome_bin:
+        return False
+    if not url.startswith(("http://", "https://")):
+        return False
+    dom = extract_domain(url)
+    if dom in ("127.0.0.1", "localhost"):
+        return False
+
+    with tempfile.TemporaryDirectory(prefix="gtos_shot_") as tmpdir:
+        raw_png = Path(tmpdir) / "shot.png"
+        profile_dir = Path(tmpdir) / "prof"
+        cmd = [
+            chrome_bin,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--disable-extensions",
+            "--hide-scrollbars",
+            "--mute-audio",
+            "--window-size=1280,760",
+            f"--user-data-dir={profile_dir}",
+            f"--user-agent={_UA}",
+            f"--screenshot={raw_png}",
+            url,
+        ]
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            pass
+        except Exception:
+            return False
+
+        if raw_png.exists() and raw_png.stat().st_size > 2000:
+            return _save_thumb_jpeg(raw_png.read_bytes(), dest, top_biased=True, min_kb=6.5)
+    return False
 
 
 def _extract_youtube_id(url: str) -> str | None:
@@ -108,7 +234,6 @@ def _parse_html_meta(raw_html: str, base_url: str) -> tuple[str | None, str]:
     img_url = None
     meta_desc = ""
 
-    # og:image / twitter:image
     for pat in (
         r'<meta[^>]+(?:property|name)=["\'](?:og:image|og:image:secure_url|twitter:image|twitter:image:src)["\'][^>]+content=["\']([^"\']+)["\']',
         r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|og:image:secure_url|twitter:image|twitter:image:src)["\']',
@@ -120,7 +245,6 @@ def _parse_html_meta(raw_html: str, base_url: str) -> tuple[str | None, str]:
                 img_url = urllib.parse.urljoin(base_url, cand)
                 break
 
-    # meta description
     for pat in (
         r'<meta[^>]+(?:name|property)=["\'](?:description|og:description|twitter:description)["\'][^>]+content=["\']([^"\']+)["\']',
         r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:name|property)=["\'](?:description|og:description|twitter:description)["\']',
@@ -130,7 +254,6 @@ def _parse_html_meta(raw_html: str, base_url: str) -> tuple[str | None, str]:
             meta_desc = html.unescape(m.group(1)).strip()
             break
 
-    # Clean visible excerpt fallback
     cleaned = re.sub(r"<(script|style|noscript|svg|nav|footer|header)[^>]*>.*?</\1>", " ", raw_html, flags=re.S | re.I)
     cleaned = re.sub(r"<[^>]+>", " ", cleaned)
     cleaned = html.unescape(cleaned)
@@ -139,9 +262,9 @@ def _parse_html_meta(raw_html: str, base_url: str) -> tuple[str | None, str]:
     return img_url, excerpt
 
 
-def fetch_thumb_and_excerpt(url: str) -> tuple[str, str]:
+def fetch_thumb_and_excerpt(url: str, allow_headless: bool = True) -> tuple[str, str]:
     """
-    Fetches and caches a local 16:9 thumbnail JPEG for `url`.
+    Fetches and caches a local 16:9 preview thumbnail JPEG for `url`.
     Returns (thumb_filename_or_empty, excerpt_or_empty).
     """
     ensure_thumb_dirs()
@@ -151,13 +274,16 @@ def fetch_thumb_and_excerpt(url: str) -> tuple[str, str]:
     h = url_hash(url)
     fname = f"{h}.jpg"
     dest = THUMBS_DIR / fname
-    if dest.exists() and dest.stat().st_size > 400:
+    # Also respect existing WebP screenshot captured live by Chrome Extension!
+    if (THUMBS_DIR / f"{h}.webp").exists():
+        return f"{h}.webp", ""
+    if dest.exists() and dest.stat().st_size > 1500:
         return fname, ""
 
     # 1. YouTube -> instant crisp video thumbnail!
     yt_id = _extract_youtube_id(url)
     if yt_id:
-        for qual in ("mqdefault.jpg", "hqdefault.jpg"):
+        for qual in ("hqdefault.jpg", "mqdefault.jpg"):
             try:
                 raw, _ = _get(f"https://i.ytimg.com/vi/{yt_id}/{qual}", timeout=4.0)
                 if _save_thumb_jpeg(raw, dest):
@@ -165,7 +291,7 @@ def fetch_thumb_and_excerpt(url: str) -> tuple[str, str]:
             except Exception:
                 continue
 
-    # 2. X / Twitter -> X Syndication API (public, no auth, returns tweet text + photos/video poster!)
+    # 2. X / Twitter -> X Syndication API
     x_id = _extract_x_status_id(url)
     if x_id:
         try:
@@ -177,7 +303,6 @@ def fetch_thumb_and_excerpt(url: str) -> tuple[str, str]:
             text = (td.get("text") or "").strip()
             excerpt = f"@{screen} ({user_name}): {text}" if screen else text
 
-            # Try media photo, video poster, card image, or high-res profile banner/avatar
             cand_imgs = []
             for ph in td.get("photos") or []:
                 if ph.get("url"):
@@ -203,30 +328,37 @@ def fetch_thumb_and_excerpt(url: str) -> tuple[str, str]:
         except Exception:
             pass
 
-    # 3. General webpage -> og:image / twitter:image + readable excerpt
     dom = extract_domain(url)
     if dom in ("127.0.0.1", "localhost"):
         return "", ""
+
+    # 3. Real rendered webpage screenshot via local Headless Chromium (shows actual page content!)
+    excerpt = ""
+    og_img_url = None
     try:
-        body, ctype = _get(url, timeout=5.0, max_bytes=240_000, insecure=True)
+        body, ctype = _get(url, timeout=4.5, max_bytes=220_000, insecure=True)
         if "image/" in ctype:
             if _save_thumb_jpeg(body, dest):
                 return fname, ""
             return "", ""
         if "html" in ctype or b"<html" in body[:600].lower():
-            txt = body.decode("utf-8", errors="ignore")
-            img_u, excerpt = _parse_html_meta(txt, url)
-            if img_u:
-                try:
-                    iraw, _ = _get(img_u, timeout=4.5, insecure=True)
-                    if _save_thumb_jpeg(iraw, dest):
-                        return fname, excerpt
-                except Exception:
-                    pass
-            return "", excerpt
+            og_img_url, excerpt = _parse_html_meta(body.decode("utf-8", errors="ignore"), url)
     except Exception:
         pass
-    return "", ""
+
+    if allow_headless and capture_headless_screenshot(url, dest, timeout=11.0):
+        return fname, excerpt
+
+    # 4. Fallback to og:image / twitter:image (e.g. if a site blocks headless browsers)
+    if og_img_url:
+        try:
+            iraw, _ = _get(og_img_url, timeout=4.5, insecure=True)
+            if _save_thumb_jpeg(iraw, dest):
+                return fname, excerpt
+        except Exception:
+            pass
+
+    return "", excerpt
 
 
 def get_cached_domain_favicon(domain: str) -> bytes | None:
@@ -248,8 +380,8 @@ def get_cached_domain_favicon(domain: str) -> bytes | None:
     return None
 
 
-def backfill_ghost_thumbnails(limit: int = 300) -> dict[str, Any]:
-    """Fetches thumbnails + excerpts in parallel for all Ghost-Tabs missing a thumbnail."""
+def backfill_ghost_thumbnails(limit: int = 250) -> dict[str, Any]:
+    """Fetches real screenshots + excerpts for all Ghost-Tabs missing a thumbnail."""
     ensure_thumb_dirs()
     conn = get_conn()
     rows = conn.execute(
@@ -272,10 +404,11 @@ def backfill_ghost_thumbnails(limit: int = 300) -> dict[str, Any]:
     updates: list[tuple[str, str, int]] = []
 
     def work(row: Any) -> tuple[int, str, str, str]:
-        fname, exc = fetch_thumb_and_excerpt(row["url"])
+        fname, exc = fetch_thumb_and_excerpt(row["url"], allow_headless=True)
         return row["id"], fname, exc, row["excerpt"] or ""
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
+    # Polite concurrency (4 workers) so headless Chromium never spikes CPU/RAM
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         for item_id, fname, exc, old_exc in pool.map(work, rows):
             new_exc = exc if len(exc) > len(old_exc) else old_exc
             if fname:
@@ -294,8 +427,13 @@ def backfill_ghost_thumbnails(limit: int = 300) -> dict[str, Any]:
             )
         conn.close()
 
-    return {"checked": len(rows), "thumbs_added": thumbs_added, "excerpts_added": excerpts_added}
+    return {
+        "checked": len(rows),
+        "thumbs_added": thumbs_added,
+        "excerpts_added": excerpts_added,
+        "headless_browser": find_chromium_binary() or "none",
+    }
 
 
 if __name__ == "__main__":
-    print(json.dumps(backfill_ghost_thumbnails(), indent=2))
+    print(json.dumps(backfill_ghost_thumbnails(), indent=2, ensure_ascii=False))

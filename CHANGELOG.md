@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.2.1 (2026-12-04) — Real Headless Webpage Screenshot Engine
+- **Echte Seiten-Vorschaubilder im Companion (`companion/thumbnails.py`):** Automatische Erkennung lokaler Chromium-Browser (Chrome / Brave / Edge / Chromium auf macOS, Windows & Linux) zum Rendern echter `480×270`-Screenshots des tatsächlichen Seiteninhalts beim Einfrieren & Nachladen.
+- **Blank-/Bot-Block-Qualitäts-Gate:** Erkennt und verwirft automatisch leere weiße Fehler-/Block-Seiten (Standardabweichung & Mindestgröße) mit sauberem Fallback auf `og:image` oder Excerpt-Karte.
+
 ## v1.2.0 (2026-12-04) — Security & Supply-Chain Hardening
 - **Localhost Server Hardening (`server.py`):** Strikte `Host`-Header-Whitelist (Anti-DNS-Rebinding), Anti-CSRF-Schutz auf allen `POST`-Endpunkten (`application/json` + `Origin` + `Sec-Fetch-Site`), strikter `http/https`-URL-Scheme-Filter.
 - **AppleScript Injection-Schutz (`comet_bridge.py`):** URLs werden nur noch über `osascript ... on run argv -- <url>` übergeben statt per String-Interpolation.
