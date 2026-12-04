@@ -311,16 +311,16 @@ async function freezeInactiveWindows() {
   return { saved: totalSaved, windowsClosed };
 }
 
-async function thawGhostTab(id, openInNewWindow = false) {
+async function thawGhostTab(id, openInNewWindow = false, background = false) {
   const item = await getGhostTab(id);
   if (!item) return { ok: false, error: 'Nicht gefunden' };
 
   let createdTab;
   if (openInNewWindow) {
-    const win = await chrome.windows.create({ url: item.url, focused: true });
+    const win = await chrome.windows.create({ url: item.url, focused: !background });
     createdTab = win.tabs?.[0];
   } else {
-    createdTab = await chrome.tabs.create({ url: item.url, active: true });
+    createdTab = await chrome.tabs.create({ url: item.url, active: !background });
   }
   await updateGhostTab(id, { lastOpenedAt: Date.now(), visitCount: (item.visitCount || 1) + 1 });
 
@@ -617,7 +617,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return { ok: true, saved, windows: wins.length };
         }
         case 'THAW_TAB':
-          return await thawGhostTab(msg.id, !!msg.newWindow);
+          return await thawGhostTab(msg.id, !!msg.newWindow, !!msg.background);
+        case 'OPEN_URL': {
+          const u = String(msg.url || '');
+          if (!u.startsWith('http://') && !u.startsWith('https://')) return { ok: false, error: 'Invalid URL' };
+          const tab = await chrome.tabs.create({ url: u, active: !msg.background });
+          return { ok: true, tabId: tab?.id };
+        }
         case 'CONTEXT_SWAP':
           return await contextSwapWorkspace(msg.workspaceId, msg.freezeCurrent !== false);
         case 'DEDUP_TABS':

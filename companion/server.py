@@ -266,6 +266,11 @@ class TabOSHandler(BaseHTTPRequestHandler):
             self._send_json(res)
             return
 
+        if path == "/api/recent-batches":
+            limit = min(30, max(1, int((qs.get("limit") or ["12"])[0])))
+            self._send_json({"batches": vault.get_recent_batches(limit=limit)})
+            return
+
         if path == "/api/clusters":
             conn = vault.get_conn()
             rows = conn.execute(
@@ -311,7 +316,21 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/thaw":
-                res = cb.thaw_item(int(body["id"]), new_window=bool(body.get("new_window", False)))
+                res = cb.thaw_item(
+                    int(body["id"]),
+                    new_window=bool(body.get("new_window", False)),
+                    background=bool(body.get("background", False)),
+                )
+                self._send_json(res)
+                return
+
+            if path == "/api/thaw-batch":
+                ids = body.get("ids") or []
+                res = cb.thaw_batch(
+                    ids,
+                    new_window=bool(body.get("new_window", False)),
+                    background=bool(body.get("background", True)),
+                )
                 self._send_json(res)
                 return
 
@@ -320,7 +339,11 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 if not target_url.startswith(("http://", "https://")):
                     self._send_json({"ok": False, "error": "Only http:// and https:// URLs are allowed"}, status=400)
                     return
-                ok = cb.open_url_in_comet(target_url, new_window=bool(body.get("new_window", False)))
+                ok = cb.open_url_in_comet(
+                    target_url,
+                    new_window=bool(body.get("new_window", False)),
+                    background=bool(body.get("background", False)),
+                )
                 self._send_json({"ok": ok})
                 return
 

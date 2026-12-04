@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.3.0 (2026-12-04) — Visual Stack Overview, Background-Collect & Sequential Queue
+- **Stapel-Rückblick („📦 Zuletzt geparkte Stapel“):** Neue horizontale Stapel-Leiste ganz oben in Ghost-Tabs (`GET /api/recent-batches`) mit 3er-Mini-Vorschaubildern, Uhrzeit, Tab-Anzahl, **„👁 Ansehen“** (Filter auf den Stapel) und **„↩ Öffnen“** (1-Klick-Wiederherstellung des Stapels via `POST /api/thaw-batch`).
+- **Im Hintergrund sammeln (`background: true`):** Standardmäßig bleibt der Fokus in Ghost-Tab OS, wenn du Karten anklickst — Tabs öffnen sich lautlos im Hintergrund in Comet (`+ Tab`), sodass du 5–10 Tabs direkt hintereinander wieder aktivieren kannst; über `↗` springst du bei Bedarf sofort zum Tab.
+- **Durchklick-Modus & Mehrfachauswahl:** Neuer **„⏭ Nächster Tab“**-Button (Hotkey `N`), grüne **`✓ Aktiviert`**-Markierungen für bereits geöffnete Karten, Checkboxen (inkl. `Shift+Klick` für Bereiche) sowie **„Auswahl im Hintergrund / in neuem Fenster öffnen“**.
+- **Extension Side Panel mit Companion-Sync:** Das Chrome-Extension-Side-Panel (`extension/board.js`, `extension/background.js`) lädt bei verbundenem Companion automatisch die letzten Ghost-Tabs mit echten Vorschaubildern und bietet denselben Hintergrund-Sammel- & `⏭ Nächster`-Modus direkt neben der Webseite.
+- **Sanfterer 2-Stufen-Reaper:** Standard-Limits auf `60 Min` Idle / `25` Live-Tabs / `8.5 GB` RAM-Notbremse / `5 Min` Schonfrist angehoben — ideal im Zusammenspiel mit Stufe 1 (`chrome.tabs.discard`, 0 MB RAM bei sichtbar bleibenden Tabs in der Leiste).
+
 ## v1.2.2 (2026-12-04) — Smart 3-Rule Auto-Reaper & Reliability Fixes
 - **3-Regel Smart Auto-Reaper (`companion/comet_bridge.py`):** Friert jetzt nicht nur nach reinem Idle-Timeout ein, sondern kombiniert drei Schutzschichten:
   1. **Idle-Limit** (Standard: `20 Min`, statt `45 Min`) für inaktive Hintergrund-Tabs.

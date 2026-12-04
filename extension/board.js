@@ -30,24 +30,64 @@ let snapshots = [];
 let liveTabs = [];
 let liveThumbs = new Map();
 let companionStatus = null;
+let companionGhosts = [];
 let companionSearchTimer = null;
+let bgOpenMode = localStorage.getItem('gt_ext_bg_open') !== '0'; // default ON: focus stays in Side Panel / Board
+const openedIds = new Set();
+let currentVisibleGhosts = [];
 
 async function probeCompanion() {
   if (!settings?.companionEnabled || !settings?.companionUrl) {
     companionStatus = null;
+    companionGhosts = [];
     updateCompanionUI();
     return;
   }
   try {
+    const base = settings.companionUrl.replace(/\/$/, '');
     const ctrl = new AbortController();
     setTimeout(() => ctrl.abort(), 1500);
-    const r = await fetch(`${settings.companionUrl.replace(/\/$/, '')}/api/bridge/status`, { signal: ctrl.signal });
+    const r = await fetch(`${base}/api/bridge/status`, { signal: ctrl.signal });
     const d = await r.json();
     companionStatus = d?.ok ? d : null;
+    if (companionStatus) {
+      // Pull recent Companion Ghost-Tabs so the Side Panel shows the full vault right away
+      const gr = await fetch(`${base}/api/search?kind=ghost_tab&limit=80`);
+      const gd = await gr.json();
+      companionGhosts = (gd.items || []).map((it) => ({
+        id: `cmp_${it.id}`,
+        _companion: true,
+        url: it.url,
+        title: it.title,
+        domain: it.domain,
+        excerpt: it.excerpt || '',
+        workspaceName: it.folder || it.domain,
+        frozenAt: (it.frozen_at || it.created_at || 0) * 1000,
+        screenshot: it.thumb ? `${base}/thumbs/${encodeURIComponent(it.thumb)}` : '',
+        favIconUrl: it.domain ? `${base}/api/favicon?domain=${encodeURIComponent(it.domain)}` : '',
+        tags: (it.tags || '').split(/\s+/).filter(Boolean),
+        pinned: !!it.pinned
+      }));
+    } else {
+      companionGhosts = [];
+    }
   } catch {
     companionStatus = null;
+    companionGhosts = [];
   }
   updateCompanionUI();
+  renderSidebar();
+  if (currentTab === 'ghost' && !document.getElementById('searchInput').value.trim()) {
+    renderMain();
+  }
+}
+
+function getMergedGhosts() {
+  if (!companionGhosts.length) return ghosts;
+  const seen = new Set(ghosts.map((g) => g.url));
+  return [...ghosts, ...companionGhosts.filter((c) => !seen.has(c.url))].sort(
+    (a, b) => (b.frozenAt || 0) - (a.frozenAt || 0)
+  );
 }
 
 function updateCompanionUI() {
@@ -140,7 +180,7 @@ function renderSidebar() {
   pill.textContent = disc ? `${liveTabs.length} Tabs (${disc} 💤)` : `${liveTabs.length} offene Tabs`;
   pill.className = 'pill' + (liveTabs.length > 35 ? ' warn' : '');
 
-  document.getElementById('cnt-ghost').textContent = ghosts.length;
+  document.getElementById('cnt-ghost').textContent = getMergedGhosts().length;
   document.getElementById('cnt-live').textContent = liveTabs.length;
   document.getElementById('cnt-ws').textContent = workspaces.length;
   document.getElementById('cnt-snaps').textContent = snapshots.length;
@@ -206,7 +246,7 @@ function buildCardElement(item) {
 
   if (settings.viewMode === 'list') {
     const row = document.createElement('div');
-    row.className = 'l-row';
+    row.className = 'l-row' + (openedIds.has(item.id) ? ' is-opened' : '');
     row.draggable = true;
     row.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', item.id));
 
@@ -228,7 +268,7 @@ function buildCardElement(item) {
     main.className = 'l-main';
     const ttl = document.createElement('div');
     ttl.className = 'l-title';
-    ttl.textContent = (item.pinned ? '📌 ' : '') + (item.title || item.url);
+    ttl.textContent = (openedIds.has(item.id) ? '✓ ' : '') + (item.pinned ? '📌 ' : '') + (item.title || item.url);
     const sub = document.createElement('div');
     sub.className = 'l-sub';
     sub.textContent = `${item.domain} · ${fmtTime(item.frozenAt)}${item.notes ? ' · 📝 ' + item.notes : ''}`;
@@ -236,12 +276,12 @@ function buildCardElement(item) {
 
     const acts = buildCardActions(item);
     row.append(thumb, main, acts);
-    row.addEventListener('click', () => thaw(item.id));
+    row.addEventListener('click', () => thawItemObj(item, bgOpenMode));
     return row;
   }
 
   const card = document.createElement('div');
-  card.className = 'v-card';
+  card.className = 'v-card' + (openedIds.has(item.id) ? ' is-opened' : '');
   card.draggable = true;
   card.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', item.id));
 
@@ -328,7 +368,7 @@ function buildCardElement(item) {
   body.appendChild(foot);
 
   card.append(thumb, body);
-  card.addEventListener('click', () => thaw(item.id));
+  card.addEventListener('click', () => thawItemObj(item, bgOpenMode));
   return card;
 }
 
@@ -337,48 +377,106 @@ function buildCardActions(item) {
   acts.className = 'v-acts';
   acts.addEventListener('click', (e) => e.stopPropagation());
 
-  const bOpen = document.createElement('button');
-  bOpen.className = 'sm primary';
-  bOpen.textContent = '🔥 Öffnen';
-  bOpen.addEventListener('click', () => thaw(item.id));
+  const bBg = document.createElement('button');
+  bBg.className = 'sm primary';
+  bBg.textContent = '+ Tab';
+  bBg.title = 'Im Hintergrund öffnen (Fokus bleibt hier)';
+  bBg.addEventListener('click', () => thawItemObj(item, true));
 
-  const bNote = document.createElement('button');
-  bNote.className = 'sm';
-  bNote.textContent = '📝';
-  bNote.title = 'Notiz bearbeiten';
-  bNote.addEventListener('click', async () => {
-    const val = prompt('Notiz zu diesem Tab:', item.notes || '');
-    if (val !== null) {
-      await updateGhostTab(item.id, { notes: val.trim() });
+  const bFg = document.createElement('button');
+  bFg.className = 'sm';
+  bFg.textContent = '↗';
+  bFg.title = 'Öffnen & sofort zum Tab wechseln';
+  bFg.addEventListener('click', () => thawItemObj(item, false));
+
+  acts.append(bBg, bFg);
+
+  if (!item._companion) {
+    const bNote = document.createElement('button');
+    bNote.className = 'sm';
+    bNote.textContent = '📝';
+    bNote.title = 'Notiz bearbeiten';
+    bNote.addEventListener('click', async () => {
+      const val = prompt('Notiz zu diesem Tab:', item.notes || '');
+      if (val !== null) {
+        await updateGhostTab(item.id, { notes: val.trim() });
+        refreshAll();
+      }
+    });
+
+    const bPin = document.createElement('button');
+    bPin.className = 'sm';
+    bPin.textContent = '📌';
+    bPin.title = 'Anpinnen';
+    bPin.addEventListener('click', async () => {
+      await updateGhostTab(item.id, { pinned: !item.pinned });
       refreshAll();
-    }
-  });
+    });
 
-  const bPin = document.createElement('button');
-  bPin.className = 'sm';
-  bPin.textContent = '📌';
-  bPin.title = 'Anpinnen';
-  bPin.addEventListener('click', async () => {
-    await updateGhostTab(item.id, { pinned: !item.pinned });
-    refreshAll();
-  });
+    const bDel = document.createElement('button');
+    bDel.className = 'sm danger';
+    bDel.textContent = '✕';
+    bDel.title = 'Löschen';
+    bDel.addEventListener('click', async () => {
+      await deleteGhostTab(item.id);
+      refreshAll();
+    });
 
-  const bDel = document.createElement('button');
-  bDel.className = 'sm danger';
-  bDel.textContent = '✕';
-  bDel.title = 'Löschen';
-  bDel.addEventListener('click', async () => {
-    await deleteGhostTab(item.id);
-    refreshAll();
-  });
-
-  acts.append(bOpen, bNote, bPin, bDel);
+    acts.append(bNote, bPin, bDel);
+  }
   return acts;
 }
 
-async function thaw(id) {
-  await chrome.runtime.sendMessage({ type: 'THAW_TAB', id });
-  toast('🔥 Tab aufgetaut!');
+async function thawItemObj(item, background = bgOpenMode) {
+  if (item._companion || String(item.id || '').startsWith('cmp_')) {
+    await chrome.runtime.sendMessage({ type: 'OPEN_URL', url: item.url, background: !!background });
+  } else {
+    await chrome.runtime.sendMessage({ type: 'THAW_TAB', id: item.id, background: !!background });
+  }
+  openedIds.add(item.id);
+  toast(background ? `🧲 Im Hintergrund geöffnet: ${(item.title || item.domain).slice(0, 40)}` : '🔥 Tab geöffnet!');
+  renderMain();
+}
+
+async function activateNextGhost() {
+  const next = currentVisibleGhosts.find((it) => !openedIds.has(it.id));
+  if (!next) {
+    toast('✅ Alle sichtbaren Tabs wurden bereits aktiviert');
+    return;
+  }
+  await thawItemObj(next, bgOpenMode);
+}
+
+function appendQueueControls(stageActions, list) {
+  currentVisibleGhosts = list;
+  const remaining = list.filter((it) => !openedIds.has(it.id)).length;
+
+  const bMode = document.createElement('button');
+  bMode.className = 'sm' + (bgOpenMode ? ' primary' : '');
+  bMode.textContent = bgOpenMode ? '🧲 Hintergrund: AN' : '↗ Fokus-Sprung';
+  bMode.title = 'Wenn AN, öffnen sich Tabs im Hintergrund und du bleibst in der Übersicht';
+  bMode.addEventListener('click', () => {
+    bgOpenMode = !bgOpenMode;
+    localStorage.setItem('gt_ext_bg_open', bgOpenMode ? '1' : '0');
+    renderMain();
+  });
+
+  const bNext = document.createElement('button');
+  bNext.className = 'sm primary';
+  bNext.textContent = `⏭ Nächster (${remaining})`;
+  bNext.disabled = remaining === 0;
+  bNext.addEventListener('click', activateNextGhost);
+
+  stageActions.append(bMode, bNext);
+
+  if (openedIds.size > 0) {
+    const bRst = document.createElement('button');
+    bRst.className = 'sm';
+    bRst.textContent = `↺ ${openedIds.size} ✓`;
+    bRst.title = 'Aktiviert-Markierungen zurücksetzen';
+    bRst.addEventListener('click', () => { openedIds.clear(); renderMain(); });
+    stageActions.appendChild(bRst);
+  }
 }
 
 function renderMain() {
@@ -434,12 +532,7 @@ function renderMain() {
             const wrap = document.createElement('div');
             wrap.className = settings.viewMode === 'list' ? 'list-view' : 'cards-grid';
             for (const ex of extra) {
-              const card = buildCardElement(ex);
-              card.addEventListener('click', (e) => {
-                e.stopImmediatePropagation();
-                chrome.tabs.create({ url: ex.url, active: true });
-              }, true);
-              wrap.appendChild(card);
+              wrap.appendChild(buildCardElement(ex));
             }
             container.appendChild(wrap);
           }
@@ -451,8 +544,10 @@ function renderMain() {
   document.getElementById('searchMeta').textContent = '';
 
   if (currentTab === 'ghost') {
-    let list = ghosts;
-    let sub = 'Eingefrorene Seiten mit echten WebP-Vorschaubildern · 0 MB Browser-RAM';
+    let list = getMergedGhosts();
+    let sub = companionStatus
+      ? 'Lokale + Companion-Ghost-Tabs · Klick sammelt im Hintergrund, ⏭ öffnet der Reihe nach'
+      : 'Eingefrorene Seiten mit echten WebP-Vorschaubildern · 0 MB Browser-RAM';
     if (filter.tag) {
       list = list.filter((g) => (g.tags || []).includes(filter.tag));
       sub = `Thema #${filter.tag}`;
@@ -469,6 +564,7 @@ function renderMain() {
       rst.addEventListener('click', () => { filter = { tag: '', workspaceId: '' }; renderSidebar(); renderMain(); });
       stageActions.appendChild(rst);
     }
+    appendQueueControls(stageActions, list);
     renderItemsContainer(container, list, true);
     return;
   }

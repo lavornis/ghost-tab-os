@@ -579,6 +579,93 @@
       pointer-events: none; z-index: 100;
     }
     .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* Recent Stacks Strip ("Zuletzt geparkte Stapel") */
+    .batch-section { margin-bottom: 18px; }
+    .batch-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 8px; font-size: 12px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);
+    }
+    .batch-strip {
+      display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px;
+      scrollbar-width: thin;
+    }
+    .batch-card {
+      flex: 0 0 250px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 11px;
+      box-shadow: var(--shadow-sm);
+      cursor: pointer;
+      display: flex; flex-direction: column; gap: 7px;
+      transition: all 0.14s ease;
+    }
+    .batch-card:hover { border-color: var(--accent); transform: translateY(-1px); box-shadow: var(--shadow); }
+    .batch-card.active-batch { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .batch-thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; height: 42px; }
+    .batch-thumbs .bt-slot {
+      border-radius: 5px; overflow: hidden; background: var(--surface-soft);
+      border: 1px solid var(--border); display: flex; align-items: center; justify-content: center;
+    }
+    .batch-thumbs img.shot { width: 100%; height: 100%; object-fit: cover; }
+    .batch-thumbs img.fav { width: 16px; height: 16px; border-radius: 3px; }
+    .batch-title { font-size: 12.8px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .batch-meta { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); }
+    .batch-acts { display: flex; gap: 6px; }
+    .batch-acts button { flex: 1; justify-content: center; padding: 4px 7px; font-size: 11.5px; }
+
+    /* Queue / Multi-Select Controls & Opened State */
+    .queue-bar {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      margin-bottom: 14px; padding: 9px 12px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 11px; box-shadow: var(--shadow-sm);
+      font-size: 12.5px;
+    }
+    .queue-bar.has-sel { border-color: var(--accent); background: var(--accent-soft); }
+    .queue-stat { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin-left: auto; }
+    .mode-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--surface-soft); color: var(--text-2);
+      cursor: pointer; user-select: none;
+    }
+    .mode-pill.on { background: var(--emerald-soft); border-color: var(--emerald); color: var(--emerald); }
+
+    .card-check {
+      position: absolute; top: 8px; left: 8px; z-index: 4;
+      width: 22px; height: 22px; border-radius: 6px;
+      background: rgba(255,255,255,0.92); border: 1.5px solid rgba(15,23,42,0.28);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 12px; font-weight: 800; color: #fff;
+      cursor: pointer; transition: all 0.12s;
+      opacity: 0.78;
+    }
+    .v-card:hover .card-check, .v-card.is-checked .card-check, .l-row:hover .card-check, .l-row.is-checked .card-check { opacity: 1; }
+    .card-check.checked { background: var(--accent); border-color: var(--accent); opacity: 1; }
+    .l-check {
+      width: 20px; height: 20px; border-radius: 6px; flex-shrink: 0;
+      background: var(--surface-soft); border: 1.5px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 11px; font-weight: 800; color: #fff; cursor: pointer;
+    }
+    .l-check.checked { background: var(--accent); border-color: var(--accent); }
+    .v-card.is-checked, .l-row.is-checked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .v-card.is-opened, .l-row.is-opened { border-color: var(--emerald); }
+    .v-card.is-opened .v-thumb::after {
+      content: '✓ Aktiviert';
+      position: absolute; bottom: 8px; right: 8px; z-index: 3;
+      background: var(--emerald); color: #fff;
+      font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.22);
+    }
+    .opened-pill {
+      background: var(--emerald-soft); color: var(--emerald);
+      font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+    }
+    .l-row { grid-template-columns: 24px 96px 1fr auto; }
   </style>
 </head>
 <body>
@@ -679,6 +766,50 @@
     let searchResults = [];
     let selectedIdx = 0;
     let searchTimer = null;
+    // Sequential Activation & Multi-Select State
+    let bgOpenMode = localStorage.getItem('tabos_bg_open') !== '0'; // default ON: focus stays in Ghost-Tab OS!
+    let checkedIds = new Set();
+    let openedIds = new Set();
+    let lastCheckedIdx = -1;
+
+    function toggleBgOpenMode() {
+      bgOpenMode = !bgOpenMode;
+      localStorage.setItem('tabos_bg_open', bgOpenMode ? '1' : '0');
+      toast(bgOpenMode ? '🧲 Hintergrund-Modus AN — Fokus bleibt beim Anklicken hier' : '↗ Fokus-Modus — springt beim Öffnen direkt in Comet');
+      renderCurrent();
+    }
+    function toggleCheck(id, idx, ev) {
+      if (ev) ev.stopPropagation();
+      const numId = Number(id);
+      if (ev && ev.shiftKey && lastCheckedIdx >= 0 && searchResults.length) {
+        const [a, b] = [Math.min(lastCheckedIdx, idx), Math.max(lastCheckedIdx, idx)];
+        for (let i = a; i <= b; i++) {
+          const it = searchResults[i];
+          if (it && !it._live && it.id) checkedIds.add(Number(it.id));
+        }
+      } else {
+        if (checkedIds.has(numId)) checkedIds.delete(numId);
+        else checkedIds.add(numId);
+      }
+      lastCheckedIdx = idx;
+      renderCurrent();
+    }
+    function clearSelection() {
+      checkedIds.clear();
+      lastCheckedIdx = -1;
+      renderCurrent();
+    }
+    function resetOpenedMarks() {
+      openedIds.clear();
+      toast('↺ Aktiviert-Markierungen zurückgesetzt');
+      renderCurrent();
+    }
+    function selectVisibleBatch(limit = 10) {
+      const candidates = searchResults.filter(it => !it._live && it.id && !openedIds.has(Number(it.id))).slice(0, limit);
+      candidates.forEach(it => checkedIds.add(Number(it.id)));
+      toast(`✅ ${candidates.length} nächste Tabs markiert`);
+      renderCurrent();
+    }
 
     function applyTheme() {
       document.documentElement.setAttribute('data-theme', theme);
@@ -783,11 +914,14 @@
       return await r.json();
     }
 
-    async function refreshAll() {
+    async function refreshAll(isAutoPoll = false) {
       const [ov, lv] = await Promise.all([api('/api/overview'), api('/api/live')]);
       overview = ov;
       liveTabs = lv.tabs || [];
       renderChrome();
+      const q = document.getElementById('searchInput').value.trim();
+      // During background 20s poll, don't jump/re-render while user is actively selecting, stepping through, or searching
+      if (isAutoPoll && (checkedIds.size > 0 || openedIds.size > 0 || q.length > 0)) return;
       renderCurrent();
     }
 
@@ -835,6 +969,8 @@
     function switchTab(tab) {
       currentTab = tab;
       activeFilter = { domain: '', tag: '', folder: '', session_id: '' };
+      checkedIds.clear();
+      lastCheckedIdx = -1;
       document.getElementById('searchInput').value = '';
       syncUrl();
       renderChrome();
@@ -845,10 +981,20 @@
       currentTab = 'ghost';
       activeFilter = { domain: '', tag: '', folder: '', session_id: '' };
       activeFilter[key] = val;
+      checkedIds.clear();
+      lastCheckedIdx = -1;
       document.getElementById('searchInput').value = '';
       syncUrl();
       renderChrome();
       renderCurrent();
+    }
+
+    function filterGhostStack(folderName) {
+      if (activeFilter.folder === folderName && currentTab === 'ghost') {
+        switchTab('ghost');
+        return;
+      }
+      filterGhost('folder', folderName);
     }
 
     function inspectSession(sid) {
@@ -877,18 +1023,95 @@
       else if (currentTab === 'settings') renderSettings();
     }
 
+    function renderRecentBatchesStrip() {
+      const batches = (overview && overview.stats && overview.stats.recent_batches) || [];
+      if (!batches.length) return '';
+      return `
+        <div class="batch-section">
+          <div class="batch-head">
+            <span>📦 Zuletzt geparkte Stapel (1 Klick zum Überschauen oder Zurückholen)</span>
+            ${activeFilter.folder ? `<button class="sm" onclick="switchTab('ghost')">Alle Stapel anzeigen</button>` : ''}
+          </div>
+          <div class="batch-strip">
+            ${batches.map((b, bIdx) => {
+              const isAct = activeFilter.folder === b.folder;
+              const slots = (b.previews || []).slice(0, 3);
+              const thumbsHtml = [0, 1, 2].map(i => {
+                const p = slots[i];
+                if (!p) return `<div class="bt-slot"></div>`;
+                const tu = getThumbUrl(p);
+                return tu
+                  ? `<div class="bt-slot"><img class="shot" loading="lazy" src="${esc(tu)}" onerror="this.outerHTML='<img class=fav src=${esc(favUrl(p.domain))}>'" /></div>`
+                  : `<div class="bt-slot"><img class="fav" src="${favUrl(p.domain)}" onerror="this.style.display='none'" /></div>`;
+              }).join('');
+              return `
+                <div class="batch-card ${isAct ? 'active-batch' : ''}" onclick="filterGhostStack(${JSON.stringify(b.folder).replace(/"/g, '&quot;')})">
+                  <div class="batch-thumbs">${thumbsHtml}</div>
+                  <div class="batch-title" title="${esc(b.folder)}">${esc(b.folder)}</div>
+                  <div class="batch-meta">
+                    <span><strong>${b.count}</strong> Tabs · ${esc((b.domains || []).slice(0, 2).join(', '))}</span>
+                    <span>${fmtTime(b.latest_at)}</span>
+                  </div>
+                  <div class="batch-acts" onclick="event.stopPropagation()">
+                    <button class="sm ${isAct ? 'primary' : ''}" onclick="filterGhostStack(${JSON.stringify(b.folder).replace(/"/g, '&quot;')})">👁 Ansehen</button>
+                    <button class="sm" onclick="restoreBatchByIndex(${bIdx})" title="Alle Tabs dieses Stapels im Hintergrund in Comet öffnen">↩ Öffnen</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderQueueToolbar(items) {
+      const nonLive = items.filter(it => !it._live && it.id);
+      if (!nonLive.length) return '';
+      const openedInView = nonLive.filter(it => openedIds.has(Number(it.id))).length;
+      const nextRemaining = nonLive.length - openedInView;
+      const hasSel = checkedIds.size > 0;
+      return `
+        <div class="queue-bar ${hasSel ? 'has-sel' : ''}">
+          <span class="mode-pill ${bgOpenMode ? 'on' : ''}" onclick="toggleBgOpenMode()" title="Wenn AN, öffnen sich angeklickte Tabs im Hintergrund in Comet und du bleibst in dieser Übersicht">
+            ${bgOpenMode ? '🧲 Im Hintergrund sammeln: AN' : '↗ Direkt zu Comet springen'}
+          </span>
+          <button class="sm primary" onclick="activateNextInQueue()" ${nextRemaining <= 0 ? 'disabled' : ''} title="Nächsten noch nicht aktivierten Tab öffnen (Taste: N)">
+            ⏭ Nächster Tab (${nextRemaining})
+          </button>
+          ${hasSel ? `
+            <button class="sm primary" onclick="openSelectedBatch(false)">⚡ ${checkedIds.size} markierte öffnen</button>
+            <button class="sm" onclick="openSelectedBatch(true)">🪟 Neues Fenster</button>
+            <button class="sm" onclick="clearSelection()">✕ Auswahl</button>
+          ` : `
+            <button class="sm" onclick="selectVisibleBatch(5)" title="Nächste 5 Tabs markieren (Tipp: Shift+Klick für Bereiche)">☑️ Nächste 5 wählen</button>
+          `}
+          ${openedInView > 0 ? `<button class="sm" onclick="resetOpenedMarks()">↺ ${openedInView} ✓ leeren</button>` : ''}
+          <span class="queue-stat">${openedInView}/${nonLive.length} aktiviert · Taste N = Nächster</span>
+        </div>
+      `;
+    }
+
     function renderVisualCardsOrList(items, groupByTime = false) {
       if (!items.length) return '<div class="empty">Keine Einträge gefunden.</div>';
 
+      const toolbarHtml = renderQueueToolbar(items);
+
       const renderCard = (it, idx) => {
         const isLive = !!it._live;
+        const numId = Number(it.id);
+        const isChecked = !isLive && checkedIds.has(numId);
+        const isOpened = !isLive && openedIds.has(numId);
         const tUrl = getThumbUrl(it);
         const [c1, c2] = pastelForDomain(it.domain);
-        const clickFn = isLive ? `focusTab(${it.window_idx}, ${it.tab_idx})` : `thawItem(${it.id}, false)`;
+        const clickFn = isLive ? `focusTab(${it.window_idx}, ${it.tab_idx})` : `thawItem(${it.id}, false, bgOpenMode)`;
 
         if (viewMode === 'list') {
           return `
-            <div class="l-row ${idx===selectedIdx?'selected':''}" onclick="${clickFn}">
+            <div class="l-row ${idx===selectedIdx?'selected':''} ${isChecked?'is-checked':''} ${isOpened?'is-opened':''}" onclick="${clickFn}">
+              ${isLive
+                ? `<span></span>`
+                : `<div class="l-check ${isChecked?'checked':''}" onclick="toggleCheck(${it.id}, ${idx}, event)" title="Auswählen (Shift+Klick für Bereich)">${isChecked ? '✓' : ''}</div>`
+              }
               <div class="l-thumb">
                 ${tUrl
                   ? `<img class="shot" loading="lazy" src="${esc(tUrl)}" onerror="this.outerHTML='<img class=fav-big src=${esc(favUrl(it.domain))}>'" />`
@@ -899,6 +1122,7 @@
                 <div class="l-title">${it.pinned ? '📌 ' : ''}${esc(it.title || it.url)}</div>
                 <div class="l-sub">
                   <strong style="color:var(--accent);font-family:var(--mono)">${esc(it.domain)}</strong>
+                  ${isOpened ? `<span class="opened-pill">✓ Aktiviert</span>` : ''}
                   ${it.folder ? `<span class="v-meta-pill">${esc(it.folder)}</span>` : ''}
                   <span>${isLive ? `Live · Fenster ${it.window_idx}` : fmtTime(it.frozen_at || it.created_at)}</span>
                 </div>
@@ -908,7 +1132,8 @@
                 ${isLive
                   ? `<button class="sm primary" onclick="focusTab(${it.window_idx}, ${it.tab_idx})">🎯 Fokus</button>
                      <button class="sm freeze" onclick="freezeSingleTab(${it.window_idx}, ${it.tab_idx})">❄️</button>`
-                  : `<button class="sm primary" onclick="thawItem(${it.id}, false)">🔥 Auftauen</button>
+                  : `<button class="sm primary" onclick="thawItem(${it.id}, false, true)" title="Im Hintergrund in Comet öffnen (Fokus bleibt hier)">+ Tab</button>
+                     <button class="sm" onclick="thawItem(${it.id}, false, false)" title="Öffnen und sofort zu Comet wechseln">↗</button>
                      <button class="sm" onclick="itemAction(${it.id}, 'pin')">📌</button>
                      <button class="sm danger" onclick="itemAction(${it.id}, 'trash')">✕</button>`
                 }
@@ -918,8 +1143,9 @@
         }
 
         return `
-          <div class="v-card ${idx===selectedIdx?'selected':''}" onclick="${clickFn}">
+          <div class="v-card ${idx===selectedIdx?'selected':''} ${isChecked?'is-checked':''} ${isOpened?'is-opened':''}" onclick="${clickFn}">
             <div class="v-thumb">
+              ${!isLive ? `<div class="card-check ${isChecked?'checked':''}" onclick="toggleCheck(${it.id}, ${idx}, event)" title="Auswählen (Shift+Klick für Bereich)">${isChecked ? '✓' : ''}</div>` : ''}
               ${tUrl
                 ? `<img class="shot" loading="lazy" src="${esc(tUrl)}" onerror="this.parentElement.querySelector('.v-fallback-hidden')?.classList.remove('v-fallback-hidden'); this.remove();" />`
                 : `<div class="v-fallback" style="--fb-c1:${c1};--fb-c2:${c2}">
@@ -943,7 +1169,8 @@
                   ${isLive
                     ? `<button class="sm primary" onclick="focusTab(${it.window_idx}, ${it.tab_idx})">🎯</button>
                        <button class="sm freeze" onclick="freezeSingleTab(${it.window_idx}, ${it.tab_idx})">❄️</button>`
-                    : `<button class="sm primary" onclick="thawItem(${it.id}, false)">🔥 Öffnen</button>
+                    : `<button class="sm primary" onclick="thawItem(${it.id}, false, true)" title="Im Hintergrund in Comet öffnen (Fokus bleibt hier)">+ Tab</button>
+                       <button class="sm" onclick="thawItem(${it.id}, false, false)" title="Öffnen und direkt zu Comet wechseln">↗</button>
                        <button class="sm" onclick="itemAction(${it.id}, 'pin')" title="Anpinnen">📌</button>
                        <button class="sm danger" onclick="itemAction(${it.id}, 'trash')" title="Löschen">✕</button>`
                   }
@@ -956,7 +1183,7 @@
 
       const wrapCls = viewMode === 'cards' ? 'cards-grid' : 'list-view';
       if (!groupByTime) {
-        return `<div class="${wrapCls}">${items.map(renderCard).join('')}</div>`;
+        return `${toolbarHtml}<div class="${wrapCls}">${items.map(renderCard).join('')}</div>`;
       }
 
       const groups = {};
@@ -965,7 +1192,7 @@
         const b = timeBucket(it.frozen_at || it.created_at);
         (groups[b] ||= []).push([it, idx]);
       });
-      return order
+      return toolbarHtml + order
         .filter(b => groups[b]?.length)
         .map(b => `
           <div class="section-divider">${b} · ${groups[b].length}</div>
@@ -974,10 +1201,12 @@
     }
 
     async function renderGhostTabs() {
-      const label = activeFilter.tag ? `#${activeFilter.tag}` : (activeFilter.domain || (activeFilter.session_id ? 'Session-Ansicht' : 'Alle eingefrorenen Tabs'));
+      const label = activeFilter.folder
+        ? `Stapel: ${activeFilter.folder}`
+        : (activeFilter.tag ? `#${activeFilter.tag}` : (activeFilter.domain || (activeFilter.session_id ? 'Session-Ansicht' : 'Alle geparkten Tabs & letzte Stapel')));
       document.getElementById('stageTitle').textContent = `👻 Ghost-Tabs`;
       document.getElementById('stageSub').textContent = label;
-      if (activeFilter.tag || activeFilter.domain || activeFilter.session_id) {
+      if (activeFilter.tag || activeFilter.domain || activeFilter.session_id || activeFilter.folder) {
         document.getElementById('stageActions').innerHTML = `<button onclick="switchTab('ghost')">✕ Filter zurücksetzen</button>`;
       }
 
@@ -985,12 +1214,16 @@
       if (activeFilter.domain) params.set('domain', activeFilter.domain);
       if (activeFilter.tag) params.set('tag', activeFilter.tag);
       if (activeFilter.session_id) params.set('session_id', activeFilter.session_id);
+      if (activeFilter.folder) params.set('folder', activeFilter.folder);
 
       const res = await api('/api/search?' + params.toString());
       searchResults = res.items || [];
       selectedIdx = 0;
       document.getElementById('searchMeta').textContent = `${res.count} · ${res.elapsed_ms} ms`;
-      document.getElementById('content').innerHTML = renderVisualCardsOrList(searchResults, true);
+      const showStrip = !activeFilter.tag && !activeFilter.domain && !activeFilter.session_id;
+      document.getElementById('content').innerHTML =
+        (showStrip ? renderRecentBatchesStrip() : '') +
+        renderVisualCardsOrList(searchResults, !activeFilter.folder);
     }
 
     async function renderUnifiedSearch(q) {
@@ -1159,17 +1392,17 @@
             </button>
           </div>
           <div>
-            <label>Idle-Limit in Minuten (Standard: 20)</label>
+            <label>Idle-Limit in Minuten (Standard: 60 — sanft für 2-Stufen-Betrieb mit Extension)</label>
             <input id="cfgIdle" type="number" min="3" max="1440" value="${cfg.idle_minutes}" />
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
             <div>
-              <label>Max. offene Tabs (Tab-Cap, Standard: 15)</label>
-              <input id="cfgMaxTabs" type="number" min="5" max="100" value="${cfg.max_live_tabs || 15}" />
+              <label>Max. offene Tabs (Tab-Cap, Standard: 25)</label>
+              <input id="cfgMaxTabs" type="number" min="5" max="100" value="${cfg.max_live_tabs || 25}" />
             </div>
             <div>
-              <label>RAM-Notbremse in GB (Standard: 6.5)</label>
-              <input id="cfgMaxRam" type="number" step="0.5" min="2.5" max="32" value="${cfg.max_comet_ram_gb || 6.5}" />
+              <label>RAM-Notbremse in GB (Standard: 8.5)</label>
+              <input id="cfgMaxRam" type="number" step="0.5" min="2.5" max="32" value="${cfg.max_comet_ram_gb || 8.5}" />
             </div>
           </div>
           <div>
@@ -1190,9 +1423,48 @@
       await api('/api/focus', { window_idx: w, tab_idx: t });
       toast(`Comet Fenster ${w}, Tab ${t} fokussiert`);
     }
-    async function thawItem(id, nw) {
-      const r = await api('/api/thaw', { id, new_window: nw });
-      if (r.ok) toast(`Geöffnet in Comet: ${r.title}`);
+    async function thawItem(id, nw, background = bgOpenMode) {
+      const r = await api('/api/thaw', { id, new_window: nw, background: !!background && !nw });
+      if (r.ok) {
+        openedIds.add(Number(id));
+        checkedIds.delete(Number(id));
+        toast(r.background ? `🧲 Im Hintergrund geöffnet: ${r.title}` : `↗ Geöffnet in Comet: ${r.title}`);
+        renderCurrent();
+      }
+    }
+    async function activateNextInQueue() {
+      const next = searchResults.find(it => !it._live && it.id && !openedIds.has(Number(it.id)));
+      if (!next) {
+        toast('✅ Alle Tabs dieser Ansicht wurden bereits aktiviert');
+        return;
+      }
+      await thawItem(next.id, false, bgOpenMode);
+    }
+    async function openSelectedBatch(newWindow = false) {
+      const ids = searchResults
+        .filter(it => !it._live && it.id && checkedIds.has(Number(it.id)))
+        .map(it => Number(it.id));
+      if (!ids.length) return;
+      if (ids.length > 15 && !confirm(`${ids.length} Tabs gleichzeitig in Comet öffnen?`)) return;
+      const r = await api('/api/thaw-batch', { ids, new_window: newWindow, background: !newWindow && bgOpenMode });
+      if (r.ok) {
+        ids.forEach(i => { openedIds.add(i); checkedIds.delete(i); });
+        toast(`⚡ ${r.opened} Tabs ${newWindow ? 'in neuem Fenster' : (r.background ? 'im Hintergrund' : 'in Comet')} geöffnet`);
+        renderCurrent();
+      }
+    }
+    async function restoreBatchByIndex(bIdx) {
+      const batches = (overview && overview.stats && overview.stats.recent_batches) || [];
+      const b = batches[bIdx];
+      if (!b || !b.ids || !b.ids.length) return;
+      const ids = b.ids.slice(0, 30);
+      if (ids.length > 10 && !confirm(`Stapel „${b.folder}“ mit ${ids.length} Tabs im Hintergrund in Comet öffnen?`)) return;
+      const r = await api('/api/thaw-batch', { ids, new_window: false, background: bgOpenMode });
+      if (r.ok) {
+        ids.forEach(i => openedIds.add(Number(i)));
+        toast(`↩ ${r.opened} Tabs aus „${b.folder}“ wieder geöffnet`);
+        renderCurrent();
+      }
     }
     async function itemAction(id, action) {
       await api('/api/item-action', { id, action });
@@ -1232,9 +1504,9 @@
       refreshAll();
     }
     async function saveSettings() {
-      const idle = parseInt(document.getElementById('cfgIdle').value, 10) || 20;
-      const maxTabs = parseInt(document.getElementById('cfgMaxTabs').value, 10) || 15;
-      const maxRam = parseFloat(document.getElementById('cfgMaxRam').value) || 6.5;
+      const idle = parseInt(document.getElementById('cfgIdle').value, 10) || 60;
+      const maxTabs = parseInt(document.getElementById('cfgMaxTabs').value, 10) || 25;
+      const maxRam = parseFloat(document.getElementById('cfgMaxRam').value) || 8.5;
       const wl = document.getElementById('cfgWl').value.split('\n').map(s => s.trim()).filter(Boolean);
       await api('/api/config', { idle_minutes: idle, max_live_tabs: maxTabs, max_comet_ram_gb: maxRam, whitelist_domains: wl });
       toast('💾 Einstellungen gespeichert');
@@ -1260,20 +1532,24 @@
     });
 
     document.addEventListener('keydown', e => {
+      const inInput = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         document.getElementById('searchInput').focus();
         document.getElementById('searchInput').select();
+      } else if (!inInput && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        activateNextInQueue();
       } else if (e.key === 'Enter' && document.activeElement === document.getElementById('searchInput') && searchResults[selectedIdx]) {
         e.preventDefault();
         const it = searchResults[selectedIdx];
         if (it._live) focusTab(it.window_idx, it.tab_idx);
-        else thawItem(it.id, e.metaKey);
+        else thawItem(it.id, e.metaKey, !e.shiftKey && bgOpenMode);
       }
     });
 
-    refreshAll();
-    setInterval(refreshAll, 20000);
+    refreshAll(false);
+    setInterval(() => refreshAll(true), 20000);
   </script>
 </body>
 </html>

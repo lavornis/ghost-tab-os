@@ -208,7 +208,7 @@ def focus_live_tab(window_idx: int, tab_idx: int) -> bool:
     return True
 
 
-def open_url_in_comet(url: str, new_window: bool = False) -> bool:
+def open_url_in_comet(url: str, new_window: bool = False, background: bool = False) -> bool:
     if not url or not url.startswith(("http://", "https://")):
         raise ValueError("Only http:// and https:// URLs are allowed")
     if new_window:
@@ -219,6 +219,24 @@ def open_url_in_comet(url: str, new_window: bool = False) -> bool:
                 activate
                 set w to make new window
                 set URL of active tab of w to targetUrl
+            end tell
+        end run
+        '''
+    elif background:
+        script = '''
+        on run argv
+            set targetUrl to item 1 of argv
+            tell application "Comet"
+                if (count of windows) = 0 then
+                    set w to make new window
+                    set URL of active tab of w to targetUrl
+                else
+                    tell window 1
+                        set prevIdx to active tab index
+                        make new tab with properties {URL:targetUrl}
+                        set active tab index to prevIdx
+                    end tell
+                end if
             end tell
         end run
         '''
@@ -241,6 +259,67 @@ def open_url_in_comet(url: str, new_window: bool = False) -> bool:
         '''
     _run_osascript(script, args=[url], timeout=6.0)
     return True
+
+
+def open_urls_in_comet(urls: list[str], new_window: bool = False, background: bool = True) -> int:
+    clean_urls = [u for u in urls if u.startswith(("http://", "https://"))][:40]
+    if not clean_urls:
+        return 0
+    if new_window:
+        return open_urls_in_new_window(clean_urls)
+    if background:
+        script = '''
+        on run argv
+            tell application "Comet"
+                if (count of windows) = 0 then
+                    set w to make new window
+                    repeat with i from 1 to count of argv
+                        set u to item i of argv
+                        if i = 1 then
+                            set URL of active tab of w to u
+                        else
+                            tell w to make new tab with properties {URL:u}
+                        end if
+                    end repeat
+                else
+                    tell window 1
+                        set prevIdx to active tab index
+                        repeat with i from 1 to count of argv
+                            make new tab with properties {URL:(item i of argv)}
+                        end repeat
+                        set active tab index to prevIdx
+                    end tell
+                end if
+            end tell
+        end run
+        '''
+    else:
+        script = '''
+        on run argv
+            tell application "Comet"
+                activate
+                if (count of windows) = 0 then
+                    set w to make new window
+                    repeat with i from 1 to count of argv
+                        set u to item i of argv
+                        if i = 1 then
+                            set URL of active tab of w to u
+                        else
+                            tell w to make new tab with properties {URL:u}
+                        end if
+                    end repeat
+                else
+                    tell window 1
+                        repeat with i from 1 to count of argv
+                            make new tab with properties {URL:(item i of argv)}
+                        end repeat
+                    end tell
+                end if
+            end tell
+        end run
+        '''
+    _run_osascript(script, args=clean_urls, timeout=14.0)
+    return len(clean_urls)
 
 
 def open_urls_in_new_window(urls: list[str]) -> int:
@@ -569,21 +648,47 @@ def freeze_single_tab(window_idx: int, tab_idx: int, close_after: bool = True) -
     return {"saved": bool(item_id), "item_id": item_id, "closed": closed, "title": target["title"]}
 
 
-def thaw_item(item_id: int, new_window: bool = False) -> dict[str, Any]:
+def thaw_item(item_id: int, new_window: bool = False, background: bool = False) -> dict[str, Any]:
     conn = get_conn()
     row = conn.execute("SELECT * FROM items WHERE id = ?", (int(item_id),)).fetchone()
     if not row:
         conn.close()
         return {"ok": False, "error": "Item not found"}
     url = row["url"]
-    open_url_in_comet(url, new_window=new_window)
+    open_url_in_comet(url, new_window=new_window, background=background)
     with conn:
         conn.execute(
             "UPDATE items SET last_opened_at=?, visit_count=visit_count+1 WHERE id=?",
             (int(time.time()), int(item_id)),
         )
     conn.close()
-    return {"ok": True, "url": url, "title": row["title"]}
+    return {"ok": True, "id": item_id, "url": url, "title": row["title"], "background": background}
+
+
+def thaw_batch(item_ids: list[int], new_window: bool = False, background: bool = True) -> dict[str, Any]:
+    clean_ids = [int(i) for i in item_ids[:40] if str(i).isdigit()]
+    if not clean_ids:
+        return {"ok": False, "opened": 0, "error": "No valid item IDs"}
+    conn = get_conn()
+    placeholders = ",".join("?" for _ in clean_ids)
+    rows = conn.execute(
+        f"SELECT id, url, title FROM items WHERE id IN ({placeholders}) AND status != 'trashed'",
+        clean_ids,
+    ).fetchall()
+    by_id = {r["id"]: r for r in rows}
+    ordered = [by_id[i] for i in clean_ids if i in by_id]
+    if not ordered:
+        conn.close()
+        return {"ok": False, "opened": 0, "error": "No matching items"}
+    opened = open_urls_in_comet([r["url"] for r in ordered], new_window=new_window, background=background)
+    now = int(time.time())
+    with conn:
+        conn.executemany(
+            "UPDATE items SET last_opened_at=?, visit_count=visit_count+1 WHERE id=?",
+            [(now, r["id"]) for r in ordered],
+        )
+    conn.close()
+    return {"ok": True, "opened": opened, "ids": [r["id"] for r in ordered], "background": background}
 
 
 def context_swap_session(session_id: str, freeze_current_window: bool = True) -> dict[str, Any]:
@@ -668,10 +773,10 @@ def run_reaper_tick() -> dict[str, Any]:
     if not cfg.get("auto_reaper_enabled", False):
         return {"reaped": 0, "live_tabs": len(tabs), "enabled": False}
 
-    idle_sec = max(3, int(cfg.get("idle_minutes", 20))) * 60
-    grace_sec = max(1, int(cfg.get("min_tab_grace_minutes", 2))) * 60
-    max_live = max(5, int(cfg.get("max_live_tabs", 15)))
-    max_ram_gb = max(2.5, float(cfg.get("max_comet_ram_gb", 6.5)))
+    idle_sec = max(3, int(cfg.get("idle_minutes", 60))) * 60
+    grace_sec = max(1, int(cfg.get("min_tab_grace_minutes", 5))) * 60
+    max_live = max(5, int(cfg.get("max_live_tabs", 25)))
+    max_ram_gb = max(2.5, float(cfg.get("max_comet_ram_gb", 8.5)))
     whitelist = {d.lower() for d in cfg.get("whitelist_domains", [])}
 
     eligible: list[tuple[int, dict[str, Any]]] = []
@@ -745,6 +850,9 @@ def run_reaper_tick() -> dict[str, Any]:
     reaped = 0
     saved_ids: list[tuple[int, str]] = []
     if candidates:
+        batch_stamp = datetime.now()
+        batch_id = f"reap-{batch_stamp.strftime('%Y%m%d-%H%M%S')}"
+        batch_folder = f"Auto-Geparkt · {batch_stamp.strftime('%d.%m %H:%M')}"
         conn = get_conn()
         with conn:
             for t in sorted(candidates, key=lambda x: (-x["window_idx"], -x["tab_idx"])):
@@ -753,7 +861,8 @@ def run_reaper_tick() -> dict[str, Any]:
                     url=t["url"],
                     title=t["title"],
                     kind="ghost_tab",
-                    folder=f"Auto-Freeze · {datetime.now().strftime('%d.%m')}",
+                    folder=batch_folder,
+                    session_id=batch_id,
                     window_idx=t["window_idx"],
                     frozen_at=now,
                     status="warm",

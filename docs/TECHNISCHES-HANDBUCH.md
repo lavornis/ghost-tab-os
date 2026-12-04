@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.2.2` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.3.0` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -108,6 +108,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `GET` | `/api/health` | Health-Check & Companion-Version |
 | `GET` | `/api/live` | Aktuelle Live-Tabs & Browser-Telemetrie |
 | `GET` | `/api/overview` | Vault-Statistiken, Comet-Telemetrie & Konfiguration |
+| `GET` | `/api/recent-batches` | API-Endpunkt |
 | `GET` | `/api/search` | SQLite-FTS5 Volltextsuche (`q`, `kind`, `domain`, `folder`, `tag`, `limit`) |
 | `POST` | `/api/backfill-thumbs` | Lädt fehlende 16:9-Vorschaubilder im Hintergrund nach |
 | `POST` | `/api/bridge/obsidian-sync` | Schreibt Markdown-Tab-Digest direkt in den Obsidian-Vault |
@@ -126,6 +127,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `POST` | `/api/slim-bookmarks` | Smart-Hybrid-Slimmer für Chromium-Bookmarks |
 | `POST` | `/api/snapshot-all` | Nicht-destruktiver Snapshot aller offenen Fenster |
 | `POST` | `/api/thaw` | Taut einen Ghost-Tab oder Bookmark im Browser auf |
+| `POST` | `/api/thaw-batch` | API-Endpunkt |
 <!-- AUTO:HTTP_API:END -->
 
 ### 4.3 CLI-Befehle (`tabos` / `ghost-tab-companion`)

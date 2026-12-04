@@ -25,10 +25,10 @@ BACKUP_DIR = DATA_DIR / "backups"
 DEFAULT_CONFIG: dict[str, Any] = {
     "port": 4884,
     "auto_reaper_enabled": False,
-    "idle_minutes": 20,
-    "max_live_tabs": 15,
-    "max_comet_ram_gb": 6.5,
-    "min_tab_grace_minutes": 2,
+    "idle_minutes": 60,
+    "max_live_tabs": 25,
+    "max_comet_ram_gb": 8.5,
+    "min_tab_grace_minutes": 5,
     "keep_front_window_active_tab": True,
     "enrich_on_freeze": True,
     "whitelist_domains": [
@@ -511,6 +511,70 @@ def list_folder_view(prefix: str = "", limit: int = 120, offset: int = 0) -> dic
     }
 
 
+def get_recent_batches(limit: int = 12) -> list[dict[str, Any]]:
+    """
+    Groups recently frozen ghost_tabs by their folder/stack name so users can
+    immediately overview and 1-click restore or step through recent tab stacks.
+    """
+    conn = get_conn()
+    rows = conn.execute(
+        """
+        SELECT
+            CASE WHEN folder != '' THEN folder ELSE 'Eingefroren' END AS stack_name,
+            COUNT(*) AS cnt,
+            MAX(COALESCE(NULLIF(frozen_at, 0), created_at)) AS latest_ts
+        FROM items
+        WHERE status != 'trashed' AND kind = 'ghost_tab'
+        GROUP BY stack_name
+        ORDER BY latest_ts DESC
+        LIMIT ?
+        """,
+        (int(limit),),
+    ).fetchall()
+
+    batches: list[dict[str, Any]] = []
+    for r in rows:
+        sname = r["stack_name"]
+        items = conn.execute(
+            """
+            SELECT id, title, url, domain, thumb, frozen_at, created_at
+            FROM items
+            WHERE status != 'trashed' AND kind = 'ghost_tab'
+              AND (CASE WHEN folder != '' THEN folder ELSE 'Eingefroren' END) = ?
+            ORDER BY COALESCE(NULLIF(frozen_at, 0), created_at) DESC, id DESC
+            LIMIT 40
+            """,
+            (sname,),
+        ).fetchall()
+        dom_counts: dict[str, int] = {}
+        for it in items:
+            d = it["domain"] or ""
+            if d:
+                dom_counts[d] = dom_counts.get(d, 0) + 1
+        top_doms = [d for d, _ in sorted(dom_counts.items(), key=lambda x: -x[1])[:3]]
+        batches.append(
+            {
+                "folder": sname,
+                "count": r["cnt"],
+                "latest_at": r["latest_ts"],
+                "ids": [it["id"] for it in items],
+                "domains": top_doms,
+                "previews": [
+                    {
+                        "id": it["id"],
+                        "title": it["title"],
+                        "url": it["url"],
+                        "domain": it["domain"],
+                        "thumb": it["thumb"],
+                    }
+                    for it in items[:4]
+                ],
+            }
+        )
+    conn.close()
+    return batches
+
+
 def get_stats() -> dict[str, Any]:
     conn = get_conn()
     counts = dict(
@@ -557,6 +621,7 @@ def get_stats() -> dict[str, Any]:
         "top_folders": top_folders,
         "top_tags": top_tags,
         "sessions": sessions,
+        "recent_batches": get_recent_batches(12),
     }
 
 
