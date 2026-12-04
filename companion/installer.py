@@ -14,12 +14,15 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import urllib.request
+import zipfile
 from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
 DATA_DIR = Path.home() / ".tab-os"
+EXT_DIR = DATA_DIR / "extension"
 DEFAULT_GITHUB_REPO = "lavornis/ghost-tab-os"
 NATIVE_HOST_NAME = "com.ghosttab.companion"
 
@@ -92,10 +95,152 @@ def _platform_asset_keyword() -> str:
     return "linux-arm64" if "aarch64" in mach or "arm" in mach else "linux-x64"
 
 
+def extension_disk_info(ext_dir: Path = EXT_DIR) -> dict[str, Any]:
+    """
+    Returns version and lightweight content fingerprint of the unpacked extension
+    living in ~/.tab-os/extension/ so the browser extension can detect disk updates
+    and trigger chrome.runtime.reload() automatically.
+    """
+    man_path = ext_dir / "manifest.json"
+    if not man_path.exists():
+        return {"installed": False, "dir": str(ext_dir), "version": "", "fingerprint": ""}
+    try:
+        man = json.loads(man_path.read_text(encoding="utf-8"))
+        ver = str(man.get("version") or "").strip()
+    except Exception:
+        ver = ""
+    h = hashlib.sha256()
+    for p in sorted(ext_dir.rglob("*")):
+        if p.is_file() and p.suffix.lower() in (".json", ".js", ".html", ".css"):
+            rel = p.relative_to(ext_dir).as_posix()
+            h.update(rel.encode("utf-8"))
+            h.update(b"\x00")
+            h.update(p.read_bytes())
+    digest = h.hexdigest()[:16]
+    return {
+        "installed": True,
+        "dir": str(ext_dir),
+        "version": ver,
+        "fingerprint": f"{ver}:{digest}" if ver else digest,
+    }
+
+
+def _sync_dir_in_place(src_dir: Path, dst_dir: Path) -> int:
+    """Copies files from src_dir into dst_dir in-place without deleting dst_dir itself."""
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    src_rels: set[Path] = set()
+    for p in src_dir.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(src_dir)
+        src_rels.add(rel)
+        target = dst_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        shutil.copy2(p, tmp)
+        tmp.replace(target)
+        copied += 1
+    # Clean stale files removed in newer extension version
+    for existing in list(dst_dir.rglob("*")):
+        if existing.is_file() and existing.relative_to(dst_dir) not in src_rels:
+            try:
+                existing.unlink()
+            except OSError:
+                pass
+    return copied
+
+
+def update_extension_from_github(
+    repo: str = DEFAULT_GITHUB_REPO,
+    force: bool = False,
+    release_info: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Downloads the latest ghost-tab-os-extension-*.zip from GitHub Releases,
+    verifies SHA256 against SHA256SUMS.txt, prevents Zip-Slip traversal, and
+    updates ~/.tab-os/extension/ in-place so Comet/Chrome can auto-reload it.
+    """
+    info = release_info or check_github_update(repo=repo, timeout=8.0)
+    disk = extension_disk_info(EXT_DIR)
+    latest = str(info.get("latest") or "").lstrip("v")
+
+    if not info.get("ok"):
+        return {"ok": False, "updated": False, "error": info.get("error", "GitHub check failed"), "disk": disk}
+
+    if not force and disk["installed"] and disk["version"] and latest:
+        if _parse_semver(latest) <= _parse_semver(disk["version"]):
+            return {"ok": True, "updated": False, "message": f"Extension bereits aktuell (v{disk['version']})", "disk": disk}
+
+    ext_asset = next(
+        (a for a in info.get("assets", []) if "extension" in (a.get("name") or "").lower() and (a.get("name") or "").lower().endswith(".zip")),
+        None,
+    )
+    if not ext_asset:
+        return {"ok": False, "updated": False, "error": "Kein Extension-ZIP im Release gefunden", "disk": disk}
+
+    asset_url = str(ext_asset.get("url") or "")
+    if not asset_url.startswith("https://"):
+        return {"ok": False, "updated": False, "error": "Unsichere Asset-URL abgelehnt", "disk": disk}
+
+    sums_asset = next((a for a in info.get("assets", []) if "SHA256SUMS" in (a.get("name") or "")), None)
+
+    with tempfile.TemporaryDirectory(prefix="gtos-ext-") as tmpdir:
+        tmp_root = Path(tmpdir)
+        zip_path = tmp_root / "extension.zip"
+        urllib.request.urlretrieve(asset_url, zip_path)
+
+        if sums_asset and str(sums_asset.get("url") or "").startswith("https://"):
+            sums_txt = urllib.request.urlopen(sums_asset["url"], timeout=8).read().decode("utf-8", errors="ignore")
+            actual = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+            expected = ""
+            for line in sums_txt.splitlines():
+                if ext_asset["name"] in line:
+                    expected = line.split()[0].strip()
+                    break
+            if expected and actual.lower() != expected.lower():
+                return {"ok": False, "updated": False, "error": "SHA256-Prüfsumme des Extension-ZIPs ungültig!"}
+
+        stage = tmp_root / "stage"
+        stage.mkdir()
+        stage_resolved = stage.resolve()
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            for member in zf.infolist():
+                if member.is_dir():
+                    continue
+                dest = (stage / member.filename).resolve()
+                if stage_resolved not in dest.parents:
+                    return {"ok": False, "updated": False, "error": f"Zip-Slip blockiert: {member.filename}"}
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(member, "r") as src_m, dest.open("wb") as dst_m:
+                    shutil.copyfileobj(src_m, dst_m)
+
+        # Support ZIPs with either root manifest.json or single top-level extension/ folder
+        src_ext = stage
+        if not (src_ext / "manifest.json").exists():
+            nested = [p.parent for p in stage.rglob("manifest.json")]
+            if not nested:
+                return {"ok": False, "updated": False, "error": "manifest.json im Extension-ZIP fehlt"}
+            src_ext = nested[0]
+
+        copied = _sync_dir_in_place(src_ext, EXT_DIR)
+
+    new_disk = extension_disk_info(EXT_DIR)
+    return {
+        "ok": True,
+        "updated": True,
+        "from": disk["version"] or "none",
+        "to": new_disk["version"] or latest,
+        "files": copied,
+        "disk": new_disk,
+    }
+
+
 def self_update_from_github(repo: str = DEFAULT_GITHUB_REPO) -> dict[str, Any]:
     """
     Auto-updater:
-    - If running inside a Git checkout: runs `git pull --ff-only` and re-deploys `~/.tab-os/app/`.
+    - Always updates ~/.tab-os/extension/ when a newer GitHub Release extension ZIP exists (SHA256 verified).
+    - If running inside a Git checkout: runs `git pull --ff-only` and syncs ~/.tab-os/extension/.
     - If running as a standalone frozen binary: downloads latest OS binary from GitHub Releases,
       verifies SHA256 against SHA256SUMS.txt, and replaces the binary atomically.
     """
@@ -103,12 +248,13 @@ def self_update_from_github(repo: str = DEFAULT_GITHUB_REPO) -> dict[str, Any]:
 
     # Case 1: Frozen standalone binary (PyInstaller)
     if getattr(sys, "frozen", False):
+        ext_res = update_extension_from_github(repo=repo, release_info=info)
         if not info.get("update_available"):
-            return {"ok": True, "updated": False, "message": f"Bereits aktuell (v{info['current']})"}
+            return {"ok": True, "updated": bool(ext_res.get("updated")), "message": f"Companion aktuell (v{info['current']})", "extension": ext_res}
         kw = _platform_asset_keyword()
         asset = next((a for a in info.get("assets", []) if kw in (a.get("name") or "")), None)
         if not asset:
-            return {"ok": False, "error": f"Kein Binary-Asset für {kw} im Release gefunden"}
+            return {"ok": False, "error": f"Kein Binary-Asset für {kw} im Release gefunden", "extension": ext_res}
         sums_asset = next((a for a in info.get("assets", []) if "SHA256SUMS" in (a.get("name") or "")), None)
 
         target_bin = Path(sys.executable)
@@ -133,20 +279,27 @@ def self_update_from_github(repo: str = DEFAULT_GITHUB_REPO) -> dict[str, Any]:
             backup.unlink(missing_ok=True)
         target_bin.replace(backup)
         tmp_bin.replace(target_bin)
-        return {"ok": True, "updated": True, "from": info["current"], "to": info["latest"]}
+        return {"ok": True, "updated": True, "from": info["current"], "to": info["latest"], "extension": ext_res}
 
     # Case 2: Source / Git checkout
     git_dir = HERE.parent / ".git"
     if git_dir.exists():
         res = subprocess.run(["git", "-C", str(HERE.parent), "pull", "--ff-only"], capture_output=True, text=True)
+        local_ext = HERE.parent / "extension"
+        ext_copied = _sync_dir_in_place(local_ext, EXT_DIR) if local_ext.exists() else 0
         return {
             "ok": res.returncode == 0,
             "mode": "git",
             "stdout": res.stdout.strip(),
             "stderr": res.stderr.strip(),
             "version": current_version(),
+            "extension_files_synced": ext_copied,
+            "extension": extension_disk_info(EXT_DIR),
         }
-    return info
+
+    # Case 3: Deployed standalone Python scripts (~/.tab-os/app/) — update extension ZIP from GitHub Releases
+    ext_res = update_extension_from_github(repo=repo, release_info=info)
+    return {**info, "extension": ext_res}
 
 
 def register_native_messaging(extension_ids: list[str] | None = None) -> list[str]:

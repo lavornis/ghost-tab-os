@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.3.1 (2026-12-04) — Automatic Extension Auto-Update & Self-Reload
+- **Vollautomatisches Extension-Update (`~/.tab-os/extension/`):** Der Companion (`companion/installer.py`, `companion/server.py`) prüft alle 6 Stunden (sowie über `tabos update-extension` / `POST /api/bridge/update-extension`) auf neue GitHub-Releases, lädt das Extension-ZIP über HTTPS herunter, prüft die **SHA256-Prüfsumme** gegen `SHA256SUMS.txt` (inkl. Zip-Slip-Schutz) und aktualisiert `~/.tab-os/extension/` atomar in-place.
+- **Schleifensicheres Auto-Reload (`extension/background.js`):** Die Erweiterung vergleicht alle 5 Minuten den Content-Fingerprint (`extension_fingerprint` über `GET /api/bridge/status`) und ruft bei geänderter Version automatisch `chrome.runtime.reload()` auf (mit 60-Sekunden-Cooldown & Einmal-Guard, ohne Datenverlust in IndexedDB).
+
 ## v1.3.0 (2026-12-04) — Visual Stack Overview, Background-Collect & Sequential Queue
 - **Stapel-Rückblick („📦 Zuletzt geparkte Stapel“):** Neue horizontale Stapel-Leiste ganz oben in Ghost-Tabs (`GET /api/recent-batches`) mit 3er-Mini-Vorschaubildern, Uhrzeit, Tab-Anzahl, **„👁 Ansehen“** (Filter auf den Stapel) und **„↩ Öffnen“** (1-Klick-Wiederherstellung des Stapels via `POST /api/thaw-batch`).
 - **Im Hintergrund sammeln (`background: true`):** Standardmäßig bleibt der Fokus in Ghost-Tab OS, wenn du Karten anklickst — Tabs öffnen sich lautlos im Hintergrund in Comet (`+ Tab`), sodass du 5–10 Tabs direkt hintereinander wieder aktivieren kannst; über `↗` springst du bei Bedarf sofort zum Tab.

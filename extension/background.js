@@ -489,23 +489,72 @@ async function runCrashSnapshotTick() {
   if (data.length > 0) await saveCrashSnapshot(data);
 }
 
+// --- Automatic Unpacked Extension Reload via Local Companion ---
+
+async function checkExtensionAutoReload() {
+  try {
+    const settings = await getSettings();
+    if (!settings.companionEnabled || !settings.companionUrl) return { reloaded: false };
+    const base = settings.companionUrl.replace(/\/$/, '');
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), 1800);
+    const resp = await fetch(`${base}/api/bridge/status`, { signal: ctrl.signal });
+    if (!resp.ok) return { reloaded: false };
+    const data = await resp.json();
+    const fp = String(data?.extension_fingerprint || '').trim();
+    if (!fp) return { reloaded: false };
+
+    const st = await chrome.storage.local.get(['extLastFingerprint', 'extLastReloadFp', 'extLastReloadAt']);
+    if (!st.extLastFingerprint) {
+      await chrome.storage.local.set({ extLastFingerprint: fp });
+      return { reloaded: false, initialized: true, fp };
+    }
+    if (st.extLastFingerprint === fp) {
+      return { reloaded: false, fp };
+    }
+    // Loop-proof guard: never reload twice for the same fingerprint and enforce 60s cooldown
+    if (st.extLastReloadFp === fp) {
+      await chrome.storage.local.set({ extLastFingerprint: fp });
+      return { reloaded: false, fp };
+    }
+    if (Date.now() - (st.extLastReloadAt || 0) < 60000) {
+      return { reloaded: false, cooldown: true };
+    }
+
+    await chrome.storage.local.set({
+      extLastFingerprint: fp,
+      extLastReloadFp: fp,
+      extLastReloadAt: Date.now()
+    });
+    chrome.runtime.reload();
+    return { reloaded: true, fp };
+  } catch {
+    return { reloaded: false };
+  }
+}
+
 // --- Event Listeners ---
 
 chrome.runtime.onInstalled.addListener(async () => {
   chrome.alarms.create('ramGuardTick', { periodInMinutes: 1 });
   chrome.alarms.create('crashSnapshotTick', { periodInMinutes: 10 });
+  chrome.alarms.create('extUpdateTick', { periodInMinutes: 5 });
   await updateBadge();
+  await checkExtensionAutoReload();
 });
 
 chrome.runtime.onStartup.addListener(async () => {
   chrome.alarms.create('ramGuardTick', { periodInMinutes: 1 });
   chrome.alarms.create('crashSnapshotTick', { periodInMinutes: 10 });
+  chrome.alarms.create('extUpdateTick', { periodInMinutes: 5 });
   await updateBadge();
+  await checkExtensionAutoReload();
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'ramGuardTick') runRamGuardTick();
   else if (alarm.name === 'crashSnapshotTick') runCrashSnapshotTick();
+  else if (alarm.name === 'extUpdateTick') checkExtensionAutoReload();
 });
 
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
@@ -624,6 +673,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           const tab = await chrome.tabs.create({ url: u, active: !msg.background });
           return { ok: true, tabId: tab?.id };
         }
+        case 'CHECK_EXT_UPDATE':
+          return await checkExtensionAutoReload();
         case 'CONTEXT_SWAP':
           return await contextSwapWorkspace(msg.workspaceId, msg.freezeCurrent !== false);
         case 'DEDUP_TABS':

@@ -31,6 +31,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "min_tab_grace_minutes": 5,
     "keep_front_window_active_tab": True,
     "enrich_on_freeze": True,
+    "auto_update_extension": True,
     "whitelist_domains": [
         "mail.google.com",
         "calendar.google.com",

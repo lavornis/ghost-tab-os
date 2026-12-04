@@ -41,6 +41,7 @@ def _get_favicon_png() -> bytes:
 
 
 def _reaper_loop() -> None:
+    last_ext_check = 0.0
     while True:
         try:
             res = cb.run_reaper_tick()
@@ -52,6 +53,23 @@ def _reaper_loop() -> None:
                 )
         except Exception as exc:
             print(f"[reaper] tick error: {exc}", flush=True)
+
+        # Gentle 6-hour GitHub check to auto-update ~/.tab-os/extension/ (SHA256 verified)
+        now = time.time()
+        if (now - last_ext_check) > 21600:
+            last_ext_check = now
+            try:
+                cfg = vault.load_config()
+                if cfg.get("auto_update_extension", True):
+                    ext_res = installer.update_extension_from_github()
+                    if ext_res.get("updated"):
+                        print(
+                            f"[updater] auto-updated ~/.tab-os/extension: v{ext_res.get('from')} -> v{ext_res.get('to')}",
+                            flush=True,
+                        )
+            except Exception as exc:
+                print(f"[updater] extension check error: {exc}", flush=True)
+
         time.sleep(60)
 
 
@@ -189,6 +207,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
         if path == "/api/bridge/status":
             stats = vault.get_stats()
             ov = obsidian_sync.get_obsidian_vault_path()
+            ext_info = installer.extension_disk_info()
             self._send_json(
                 {
                     "ok": True,
@@ -199,6 +218,9 @@ class TabOSHandler(BaseHTTPRequestHandler):
                     "bookmarks": stats["bookmarks"],
                     "sessions_count": stats["sessions_count"],
                     "db_mb": stats["db_mb"],
+                    "extension_version": ext_info["version"],
+                    "extension_fingerprint": ext_info["fingerprint"],
+                    "extension_dir": ext_info["dir"],
                 }
             )
             return
@@ -439,6 +461,11 @@ class TabOSHandler(BaseHTTPRequestHandler):
 
             if path == "/api/bridge/update":
                 res = installer.self_update_from_github()
+                self._send_json(res)
+                return
+
+            if path == "/api/bridge/update-extension":
+                res = installer.update_extension_from_github(force=bool(body.get("force", False)))
                 self._send_json(res)
                 return
 

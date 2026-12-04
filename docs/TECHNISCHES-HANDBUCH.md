@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.3.0` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.3.1` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -114,6 +114,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `POST` | `/api/bridge/obsidian-sync` | Schreibt Markdown-Tab-Digest direkt in den Obsidian-Vault |
 | `POST` | `/api/bridge/sync-tab` | Nimmt eingefrorene Tabs inkl. WebP-Screenshot aus der Extension entgegen |
 | `POST` | `/api/bridge/update` | Startet Self-Update über GitHub Releases / Git |
+| `POST` | `/api/bridge/update-extension` | API-Endpunkt |
 | `POST` | `/api/config` | Aktualisiert Companion-Einstellungen (`config.json`) |
 | `POST` | `/api/context-swap` | Tauscht aktives Fenster gegen gespeicherte Session |
 | `POST` | `/api/focus` | Fokussiert einen Live-Tab |
@@ -153,6 +154,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `tabos obsidian-sync` | Export recent Ghost-Tabs to Obsidian Markdown digest |
 | `tabos install-companion` | Install autostart + Chrome Native Messaging (macOS/Win/Linux) |
 | `tabos update` | Check & apply Ghost-Tab OS update from GitHub Releases |
+| `tabos update-extension` | Download & verify latest Extension ZIP into ~/.tab-os/extension |
 | `tabos version` | Print Ghost-Tab OS version |
 | `tabos reaper` | Toggle or run auto-reaper |
 <!-- AUTO:CLI_COMMANDS:END -->

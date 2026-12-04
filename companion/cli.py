@@ -64,6 +64,7 @@ def main() -> None:
     p_inst = sub.add_parser("install-companion", help="Install autostart + Chrome Native Messaging (macOS/Win/Linux)")
     p_inst.add_argument("--extension-id", action="append", default=[])
     sub.add_parser("update", help="Check & apply Ghost-Tab OS update from GitHub Releases")
+    sub.add_parser("update-extension", help="Download & verify latest Extension ZIP into ~/.tab-os/extension")
     sub.add_parser("version", help="Print Ghost-Tab OS version")
 
     p_reap = sub.add_parser("reaper", help="Toggle or run auto-reaper")
@@ -193,6 +194,11 @@ def main() -> None:
     if args.cmd == "update":
         import installer
         print(json.dumps(installer.self_update_from_github(), ensure_ascii=False, indent=2))
+        return
+
+    if args.cmd == "update-extension":
+        import installer
+        print(json.dumps(installer.update_extension_from_github(), ensure_ascii=False, indent=2))
         return
 
     if args.cmd == "version":
