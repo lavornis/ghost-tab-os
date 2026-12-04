@@ -311,7 +311,7 @@ async function freezeInactiveWindows() {
   return { saved: totalSaved, windowsClosed };
 }
 
-async function thawGhostTab(id, openInNewWindow = false, background = false) {
+async function thawGhostTab(id, openInNewWindow = false, background = false, popFromGhost = true) {
   const item = await getGhostTab(id);
   if (!item) return { ok: false, error: 'Nicht gefunden' };
 
@@ -322,7 +322,9 @@ async function thawGhostTab(id, openInNewWindow = false, background = false) {
   } else {
     createdTab = await chrome.tabs.create({ url: item.url, active: !background });
   }
-  await updateGhostTab(id, { lastOpenedAt: Date.now(), visitCount: (item.visitCount || 1) + 1 });
+  const patch = { lastOpenedAt: Date.now(), visitCount: (item.visitCount || 1) + 1 };
+  if (popFromGhost) patch.status = 'thawed';
+  await updateGhostTab(id, patch);
 
   // Restore saved scroll position once loaded!
   if (createdTab?.id && item.scrollY > 50) {
@@ -340,7 +342,7 @@ async function thawGhostTab(id, openInNewWindow = false, background = false) {
     setTimeout(() => chrome.tabs.onUpdated.removeListener(listener), 15000);
   }
 
-  return { ok: true, tabId: createdTab?.id };
+  return { ok: true, tabId: createdTab?.id, popped: !!popFromGhost };
 }
 
 async function contextSwapWorkspace(workspaceId, freezeCurrent = true) {
@@ -493,6 +495,8 @@ async function runCrashSnapshotTick() {
 
 async function checkExtensionAutoReload() {
   try {
+    // Store-installed extensions are auto-updated natively by Chrome/Comet
+    if (chrome.runtime.getManifest().update_url) return { reloaded: false, storeManaged: true };
     const settings = await getSettings();
     if (!settings.companionEnabled || !settings.companionUrl) return { reloaded: false };
     const base = settings.companionUrl.replace(/\/$/, '');
@@ -666,7 +670,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return { ok: true, saved, windows: wins.length };
         }
         case 'THAW_TAB':
-          return await thawGhostTab(msg.id, !!msg.newWindow, !!msg.background);
+          return await thawGhostTab(msg.id, !!msg.newWindow, !!msg.background, msg.popFromGhost !== false);
+        case 'OPEN_URLS_WINDOW': {
+          const urls = (msg.urls || []).filter((u) => typeof u === 'string' && (u.startsWith('http://') || u.startsWith('https://'))).slice(0, 50);
+          if (!urls.length) return { ok: false, opened: 0 };
+          if (msg.newWindow !== false) {
+            const win = await chrome.windows.create({ url: urls[0], focused: !msg.background });
+            for (const u of urls.slice(1)) {
+              await chrome.tabs.create({ windowId: win.id, url: u, active: false });
+            }
+          } else {
+            for (const u of urls) {
+              await chrome.tabs.create({ url: u, active: false });
+            }
+          }
+          return { ok: true, opened: urls.length };
+        }
         case 'OPEN_URL': {
           const u = String(msg.url || '');
           if (!u.startsWith('http://') && !u.startsWith('https://')) return { ok: false, error: 'Invalid URL' };

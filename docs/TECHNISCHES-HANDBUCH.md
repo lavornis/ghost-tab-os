@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.3.1` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.4.0` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -103,6 +103,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `GET` | `/api/bridge/check-update` | GitHub-Releases Auto-Update-Prüfung (6 h Cache) |
 | `GET` | `/api/bridge/status` | Status & Version für die Chrome-Extension-Bridge |
 | `GET` | `/api/clusters` | Domain-Cluster mit Vorschau-Items |
+| `GET` | `/api/constellation` | API-Endpunkt |
 | `GET` | `/api/favicon` | Gecachtes 32×32 PNG-Favicon (`domain`) |
 | `GET` | `/api/folders` | Hierarchischer Bookmark-Ordnerbaum (`prefix`, `limit`) |
 | `GET` | `/api/health` | Health-Check & Companion-Version |
@@ -129,6 +130,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `POST` | `/api/snapshot-all` | Nicht-destruktiver Snapshot aller offenen Fenster |
 | `POST` | `/api/thaw` | Taut einen Ghost-Tab oder Bookmark im Browser auf |
 | `POST` | `/api/thaw-batch` | API-Endpunkt |
+| `POST` | `/api/thaw-constellation` | API-Endpunkt |
 <!-- AUTO:HTTP_API:END -->
 
 ### 4.3 CLI-Befehle (`tabos` / `ghost-tab-companion`)

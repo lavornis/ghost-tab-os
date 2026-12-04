@@ -25,6 +25,7 @@ let settings = null;
 let currentTab = params.get('tab') || 'ghost';
 let filter = { tag: '', workspaceId: '' };
 let ghosts = [];
+let allLocalGhosts = [];
 let workspaces = [];
 let snapshots = [];
 let liveTabs = [];
@@ -51,17 +52,21 @@ async function probeCompanion() {
     const d = await r.json();
     companionStatus = d?.ok ? d : null;
     if (companionStatus) {
-      // Pull recent Companion Ghost-Tabs so the Side Panel shows the full vault right away
-      const gr = await fetch(`${base}/api/search?kind=ghost_tab&limit=80`);
+      // Pull currently parked Companion Ghost-Tabs so the Side Panel mirrors the active vault
+      const gr = await fetch(`${base}/api/search?kind=ghost_tab&limit=100`);
       const gd = await gr.json();
       companionGhosts = (gd.items || []).map((it) => ({
         id: `cmp_${it.id}`,
+        numericId: Number(it.id),
         _companion: true,
         url: it.url,
         title: it.title,
         domain: it.domain,
         excerpt: it.excerpt || '',
         workspaceName: it.folder || it.domain,
+        groupCount: Number(it.group_count || 1),
+        groupType: it.group_type || '',
+        groupKey: it.group_key || '',
         frozenAt: (it.frozen_at || it.created_at || 0) * 1000,
         screenshot: it.thumb ? `${base}/thumbs/${encodeURIComponent(it.thumb)}` : '',
         favIconUrl: it.domain ? `${base}/api/favicon?domain=${encodeURIComponent(it.domain)}` : '',
@@ -160,7 +165,8 @@ function applyThemeAndView() {
 }
 
 async function refreshAll() {
-  [settings, ghosts, workspaces, snapshots, liveTabs, liveThumbs] = await Promise.all([
+  let rawLocal = [];
+  [settings, rawLocal, workspaces, snapshots, liveTabs, liveThumbs] = await Promise.all([
     getSettings(),
     getAllGhostTabs(),
     getAllWorkspaces(),
@@ -168,6 +174,9 @@ async function refreshAll() {
     chrome.tabs.query({}),
     getAllLiveThumbsMap()
   ]);
+  allLocalGhosts = rawLocal;
+  // Active Side Panel / Ghost-Tabs view hides already-thawed tabs so nothing appears twice!
+  ghosts = rawLocal.filter((g) => g.status !== 'thawed');
   applyThemeAndView();
   renderSidebar();
   renderMain();
@@ -380,14 +389,28 @@ function buildCardActions(item) {
   const bBg = document.createElement('button');
   bBg.className = 'sm primary';
   bBg.textContent = '+ Tab';
-  bBg.title = 'Im Hintergrund öffnen (Fokus bleibt hier)';
+  bBg.title = 'Im Hintergrund öffnen & aus Seitenleiste entfernen';
   bBg.addEventListener('click', () => thawItemObj(item, true));
 
   const bFg = document.createElement('button');
   bFg.className = 'sm';
   bFg.textContent = '↗';
-  bFg.title = 'Öffnen & sofort zum Tab wechseln';
+  bFg.title = 'Öffnen, sofort wechseln & aus Seitenleiste entfernen';
   bFg.addEventListener('click', () => thawItemObj(item, false));
+
+  // Whole-constellation preview & restore button if tab belongs to a group
+  const localGrpCnt = !item._companion && item.workspaceId
+    ? allLocalGhosts.filter((g) => g.workspaceId === item.workspaceId).length
+    : 0;
+  const grpCount = item._companion ? Number(item.groupCount || 1) : localGrpCnt;
+  if (grpCount >= 2) {
+    const bGrp = document.createElement('button');
+    bGrp.className = 'sm group-pill';
+    bGrp.textContent = `🪟 ${grpCount}`;
+    bGrp.title = `Ganze Tab-Gruppe (${grpCount} Tabs) als Browser-Konstellation ansehen & öffnen`;
+    bGrp.addEventListener('click', () => openExtConstellation(item));
+    acts.append(bGrp);
+  }
 
   acts.append(bBg, bFg);
 
@@ -428,14 +451,178 @@ function buildCardActions(item) {
 }
 
 async function thawItemObj(item, background = bgOpenMode) {
-  if (item._companion || String(item.id || '').startsWith('cmp_')) {
+  const isCmp = item._companion || String(item.id || '').startsWith('cmp_');
+  if (isCmp) {
     await chrome.runtime.sendMessage({ type: 'OPEN_URL', url: item.url, background: !!background });
+    // Mark as thawed in local Companion so it disappears cleanly from Side Panel & Board (no duplicates!)
+    const numId = item.numericId || Number(String(item.id).replace(/^cmp_/, ''));
+    if (companionStatus && numId && !item._isBookmark) {
+      const base = settings.companionUrl.replace(/\/$/, '');
+      fetch(`${base}/api/item-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: numId, action: 'thawed' })
+      }).catch(() => {});
+      companionGhosts = companionGhosts.filter((c) => c.id !== item.id);
+    } else {
+      openedIds.add(item.id);
+    }
   } else {
-    await chrome.runtime.sendMessage({ type: 'THAW_TAB', id: item.id, background: !!background });
+    await chrome.runtime.sendMessage({ type: 'THAW_TAB', id: item.id, background: !!background, popFromGhost: true });
+    // Immediately remove from active Side Panel list so there are zero duplicates!
+    ghosts = ghosts.filter((g) => g.id !== item.id);
+    const localRef = allLocalGhosts.find((g) => g.id === item.id);
+    if (localRef) localRef.status = 'thawed';
   }
-  openedIds.add(item.id);
-  toast(background ? `🧲 Im Hintergrund geöffnet: ${(item.title || item.domain).slice(0, 40)}` : '🔥 Tab geöffnet!');
+  toast(background ? `🧲 Geöffnet & aus Leiste entfernt: ${(item.title || item.domain).slice(0, 38)}` : '🔥 Geöffnet & aus Leiste entfernt!');
+  renderSidebar();
   renderMain();
+}
+
+async function openExtConstellation(item) {
+  let label = item.workspaceName || item.domain || 'Tab-Konstellation';
+  let tabs = [];
+  const isCmp = item._companion || String(item.id || '').startsWith('cmp_');
+  const numId = item.numericId || Number(String(item.id).replace(/^cmp_/, ''));
+  const base = (settings?.companionUrl || 'http://127.0.0.1:4884').replace(/\/$/, '');
+
+  if (isCmp && companionStatus && numId) {
+    try {
+      const r = await fetch(`${base}/api/constellation?item_id=${numId}`);
+      const d = await r.json();
+      if (d?.ok && d.items?.length) {
+        label = d.label || label;
+        tabs = d.items.map((it) => ({
+          id: `cmp_${it.id}`,
+          numericId: Number(it.id),
+          _companion: true,
+          url: it.url,
+          title: it.title,
+          domain: it.domain,
+          excerpt: it.excerpt || '',
+          screenshot: it.thumb ? `${base}/thumbs/${encodeURIComponent(it.thumb)}` : ytThumb(it.url),
+          favIconUrl: `${base}/api/favicon?domain=${encodeURIComponent(it.domain || '')}`,
+          status: it.status
+        }));
+      }
+    } catch {}
+  } else if (item.workspaceId) {
+    tabs = allLocalGhosts
+      .filter((g) => g.workspaceId === item.workspaceId)
+      .map((g) => ({ ...g, screenshot: g.screenshot || ytThumb(g.url) }));
+  }
+  if (!tabs.length) {
+    toast('Keine weiteren Tabs in dieser Gruppe');
+    return;
+  }
+
+  let ov = document.getElementById('extConOverlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'extConOverlay';
+    ov.className = 'ext-con-overlay';
+    ov.addEventListener('click', (e) => { if (e.target === ov) ov.classList.remove('show'); });
+    document.body.appendChild(ov);
+  }
+  let activeIdx = Math.max(0, tabs.findIndex((t) => t.id === item.id));
+
+  const renderOv = () => {
+    const cur = tabs[activeIdx] || tabs[0];
+    ov.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'ext-con-box';
+
+    const head = document.createElement('div');
+    head.className = 'ext-con-head';
+    const titleEl = document.createElement('strong');
+    titleEl.textContent = `🪟 ${label} (${tabs.length} Tabs)`;
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'sm';
+    closeBtn.textContent = '✕';
+    closeBtn.onclick = () => ov.classList.remove('show');
+    head.append(titleEl, closeBtn);
+
+    const strip = document.createElement('div');
+    strip.className = 'ext-con-strip';
+    tabs.forEach((t, idx) => {
+      const pill = document.createElement('div');
+      pill.className = 'ext-con-tab' + (idx === activeIdx ? ' active' : '') + (t.status === 'thawed' ? ' thawed' : '');
+      if (t.favIconUrl) {
+        const im = document.createElement('img');
+        im.src = t.favIconUrl;
+        pill.appendChild(im);
+      }
+      const sp = document.createElement('span');
+      sp.textContent = t.title || t.domain;
+      pill.appendChild(sp);
+      pill.addEventListener('mouseenter', () => { activeIdx = idx; renderOv(); });
+      pill.addEventListener('click', () => { activeIdx = idx; renderOv(); });
+      strip.appendChild(pill);
+    });
+
+    const stage = document.createElement('div');
+    stage.className = 'ext-con-stage';
+    if (cur.screenshot) {
+      const img = document.createElement('img');
+      img.className = 'ext-con-shot';
+      img.src = cur.screenshot;
+      img.onclick = () => { thawItemObj(cur, bgOpenMode); cur.status = 'thawed'; renderOv(); };
+      stage.appendChild(img);
+    }
+    const meta = document.createElement('div');
+    meta.className = 'ext-con-meta';
+    const mt = document.createElement('div');
+    mt.style.fontWeight = '700';
+    mt.textContent = `${activeIdx + 1}/${tabs.length} · ${cur.title || cur.url}`;
+    const mu = document.createElement('div');
+    mu.style.fontSize = '11px';
+    mu.style.opacity = '0.72';
+    mu.textContent = cur.url;
+    meta.append(mt, mu);
+    stage.appendChild(meta);
+
+    const foot = document.createElement('div');
+    foot.className = 'ext-con-foot';
+    const bOne = document.createElement('button');
+    bOne.className = 'sm';
+    bOne.textContent = '+ Diesen Tab öffnen';
+    bOne.onclick = async () => {
+      await thawItemObj(cur, bgOpenMode);
+      cur.status = 'thawed';
+      renderOv();
+    };
+    const bAll = document.createElement('button');
+    bAll.className = 'sm primary';
+    bAll.textContent = `🪟 Alle ${tabs.length} als Fenster öffnen`;
+    bAll.onclick = async () => {
+      if (tabs.length > 15 && !confirm(`Alle ${tabs.length} Tabs gemeinsam in einem neuen Fenster öffnen?`)) return;
+      await chrome.runtime.sendMessage({ type: 'OPEN_URLS_WINDOW', urls: tabs.map((t) => t.url), newWindow: true, background: false });
+      for (const t of tabs) {
+        if (t._companion && companionStatus && t.numericId) {
+          fetch(`${base}/api/item-action`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: t.numericId, action: 'thawed' })
+          }).catch(() => {});
+          companionGhosts = companionGhosts.filter((c) => c.id !== t.id);
+        } else if (!t._companion) {
+          await updateGhostTab(t.id, { status: 'thawed', lastOpenedAt: Date.now() });
+          ghosts = ghosts.filter((g) => g.id !== t.id);
+        }
+      }
+      ov.classList.remove('show');
+      toast(`🪟 Ganze Konstellation (${tabs.length} Tabs) wiederhergestellt!`);
+      renderSidebar();
+      renderMain();
+    };
+    foot.append(bOne, bAll);
+
+    box.append(head, strip, stage, foot);
+    ov.appendChild(box);
+  };
+
+  renderOv();
+  ov.classList.add('show');
 }
 
 async function activateNextGhost() {
@@ -513,6 +700,7 @@ function renderMain() {
             .filter((it) => !seenUrls.has(it.url))
             .map((it) => ({
               id: `cmp_${it.id}`,
+              numericId: Number(it.id),
               url: it.url,
               title: it.title,
               domain: it.domain,
@@ -521,6 +709,10 @@ function renderMain() {
               excerpt: it.excerpt || '',
               notes: it.notes || '',
               workspaceName: it.folder || (it.kind === 'bookmark' ? 'Companion Bookmark' : 'Companion Vault'),
+              groupCount: Number(it.group_count || 1),
+              groupType: it.group_type || '',
+              groupKey: it.group_key || '',
+              _isBookmark: it.kind === 'bookmark',
               frozenAt: (it.frozen_at || it.created_at || 0) * 1000,
               _companion: true
             }));

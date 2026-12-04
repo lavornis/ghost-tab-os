@@ -27,6 +27,7 @@ from vault import (
     BACKUP_DIR,
     extract_domain,
     get_conn,
+    get_constellation,
     init_db,
     load_config,
     unwrap_url,
@@ -539,6 +540,7 @@ def snapshot_all_live_tabs(close_after: bool = False, keep_window_1: bool = Fals
                     folder=sname,
                     session_id=sid,
                     window_idx=w_idx,
+                    tab_idx=t["tab_idx"],
                     frozen_at=now,
                     status="warm",
                 )
@@ -598,6 +600,7 @@ def freeze_window(window_idx: int, name: str = "", close_after: bool = True) -> 
                 folder=sname,
                 session_id=sid,
                 window_idx=window_idx,
+                tab_idx=t["tab_idx"],
                 frozen_at=now,
                 status="warm",
             )
@@ -635,6 +638,7 @@ def freeze_single_tab(window_idx: int, tab_idx: int, close_after: bool = True) -
             kind="ghost_tab",
             folder=f"Einzeln · {target['domain']}",
             window_idx=window_idx,
+            tab_idx=tab_idx,
             frozen_at=now,
             status="warm",
         )
@@ -648,7 +652,12 @@ def freeze_single_tab(window_idx: int, tab_idx: int, close_after: bool = True) -
     return {"saved": bool(item_id), "item_id": item_id, "closed": closed, "title": target["title"]}
 
 
-def thaw_item(item_id: int, new_window: bool = False, background: bool = False) -> dict[str, Any]:
+def thaw_item(
+    item_id: int,
+    new_window: bool = False,
+    background: bool = False,
+    pop_from_ghost: bool = True,
+) -> dict[str, Any]:
     conn = get_conn()
     row = conn.execute("SELECT * FROM items WHERE id = ?", (int(item_id),)).fetchone()
     if not row:
@@ -656,23 +665,42 @@ def thaw_item(item_id: int, new_window: bool = False, background: bool = False) 
         return {"ok": False, "error": "Item not found"}
     url = row["url"]
     open_url_in_comet(url, new_window=new_window, background=background)
+    popped = bool(pop_from_ghost and row["kind"] == "ghost_tab")
     with conn:
-        conn.execute(
-            "UPDATE items SET last_opened_at=?, visit_count=visit_count+1 WHERE id=?",
-            (int(time.time()), int(item_id)),
-        )
+        if popped:
+            conn.execute(
+                "UPDATE items SET last_opened_at=?, visit_count=visit_count+1, status='thawed' WHERE id=?",
+                (int(time.time()), int(item_id)),
+            )
+        else:
+            conn.execute(
+                "UPDATE items SET last_opened_at=?, visit_count=visit_count+1 WHERE id=?",
+                (int(time.time()), int(item_id)),
+            )
     conn.close()
-    return {"ok": True, "id": item_id, "url": url, "title": row["title"], "background": background}
+    return {
+        "ok": True,
+        "id": item_id,
+        "url": url,
+        "title": row["title"],
+        "background": background,
+        "popped": popped,
+    }
 
 
-def thaw_batch(item_ids: list[int], new_window: bool = False, background: bool = True) -> dict[str, Any]:
-    clean_ids = [int(i) for i in item_ids[:40] if str(i).isdigit()]
+def thaw_batch(
+    item_ids: list[int],
+    new_window: bool = False,
+    background: bool = True,
+    pop_from_ghost: bool = True,
+) -> dict[str, Any]:
+    clean_ids = [int(i) for i in item_ids[:50] if str(i).isdigit()]
     if not clean_ids:
         return {"ok": False, "opened": 0, "error": "No valid item IDs"}
     conn = get_conn()
     placeholders = ",".join("?" for _ in clean_ids)
     rows = conn.execute(
-        f"SELECT id, url, title FROM items WHERE id IN ({placeholders}) AND status != 'trashed'",
+        f"SELECT id, url, title, kind FROM items WHERE id IN ({placeholders}) AND status != 'trashed'",
         clean_ids,
     ).fetchall()
     by_id = {r["id"]: r for r in rows}
@@ -683,12 +711,58 @@ def thaw_batch(item_ids: list[int], new_window: bool = False, background: bool =
     opened = open_urls_in_comet([r["url"] for r in ordered], new_window=new_window, background=background)
     now = int(time.time())
     with conn:
-        conn.executemany(
-            "UPDATE items SET last_opened_at=?, visit_count=visit_count+1 WHERE id=?",
-            [(now, r["id"]) for r in ordered],
-        )
+        for r in ordered:
+            if pop_from_ghost and r["kind"] == "ghost_tab":
+                conn.execute(
+                    "UPDATE items SET last_opened_at=?, visit_count=visit_count+1, status='thawed' WHERE id=?",
+                    (now, r["id"]),
+                )
+            else:
+                conn.execute(
+                    "UPDATE items SET last_opened_at=?, visit_count=visit_count+1 WHERE id=?",
+                    (now, r["id"]),
+                )
     conn.close()
-    return {"ok": True, "opened": opened, "ids": [r["id"] for r in ordered], "background": background}
+    return {
+        "ok": True,
+        "opened": opened,
+        "ids": [r["id"] for r in ordered],
+        "background": background,
+        "popped": pop_from_ghost,
+    }
+
+
+def thaw_constellation(
+    *,
+    item_id: int | None = None,
+    session_id: str = "",
+    folder: str = "",
+    domain: str = "",
+    new_window: bool = True,
+    background: bool = False,
+    pop_from_ghost: bool = True,
+) -> dict[str, Any]:
+    """
+    Restores an entire tab constellation (window/session/folder/topic) together
+    in exact left-to-right browser order, and pops ghost_tabs cleanly out of the parked view.
+    """
+    con = get_constellation(
+        item_id=item_id,
+        session_id=session_id,
+        folder=folder,
+        domain=domain,
+        limit=50,
+    )
+    items = con.get("items") or []
+    if not items:
+        return {"ok": False, "opened": 0, "error": "Konstellation leer oder nicht gefunden"}
+    res = thaw_batch(
+        [int(it["id"]) for it in items],
+        new_window=new_window,
+        background=background,
+        pop_from_ghost=pop_from_ghost,
+    )
+    return {**res, "label": con.get("label", ""), "total_count": len(items)}
 
 
 def context_swap_session(session_id: str, freeze_current_window: bool = True) -> dict[str, Any]:
@@ -850,25 +924,40 @@ def run_reaper_tick() -> dict[str, Any]:
     reaped = 0
     saved_ids: list[tuple[int, str]] = []
     if candidates:
-        batch_stamp = datetime.now()
-        batch_id = f"reap-{batch_stamp.strftime('%Y%m%d-%H%M%S')}"
-        batch_folder = f"Auto-Geparkt · {batch_stamp.strftime('%d.%m %H:%M')}"
+        batch_stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        # Group reaped tabs by original Comet window so topic/window constellations stay intact!
+        by_win: dict[int, list[dict[str, Any]]] = {}
+        for t in candidates:
+            by_win.setdefault(t["window_idx"], []).append(t)
+
         conn = get_conn()
         with conn:
-            for t in sorted(candidates, key=lambda x: (-x["window_idx"], -x["tab_idx"])):
-                item_id = upsert_item(
-                    conn,
-                    url=t["url"],
-                    title=t["title"],
-                    kind="ghost_tab",
-                    folder=batch_folder,
-                    session_id=batch_id,
-                    window_idx=t["window_idx"],
-                    frozen_at=now,
-                    status="warm",
-                )
-                if item_id:
-                    saved_ids.append((item_id, t["url"]))
+            for w_idx, w_tabs in sorted(by_win.items()):
+                w_tabs_sorted = sorted(w_tabs, key=lambda x: x["tab_idx"])
+                sid = f"reap-{batch_stamp}-w{w_idx}"
+                w_folder = _make_window_name(w_idx, w_tabs_sorted)
+                cnt_w = 0
+                for t in w_tabs_sorted:
+                    item_id = upsert_item(
+                        conn,
+                        url=t["url"],
+                        title=t["title"],
+                        kind="ghost_tab",
+                        folder=w_folder,
+                        session_id=sid,
+                        window_idx=t["window_idx"],
+                        tab_idx=t["tab_idx"],
+                        frozen_at=now,
+                        status="warm",
+                    )
+                    if item_id:
+                        cnt_w += 1
+                        saved_ids.append((item_id, t["url"]))
+                if cnt_w >= 2:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO sessions(id, name, tab_count, created_at, notes) VALUES (?, ?, ?, ?, ?)",
+                        (sid, w_folder, cnt_w, now, f"Auto-Geparkt aus Comet Fenster {w_idx}"),
+                    )
         conn.close()
 
         for t in sorted(candidates, key=lambda x: (-x["window_idx"], -x["tab_idx"])):

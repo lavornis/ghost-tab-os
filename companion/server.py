@@ -293,6 +293,23 @@ class TabOSHandler(BaseHTTPRequestHandler):
             self._send_json({"batches": vault.get_recent_batches(limit=limit)})
             return
 
+        if path == "/api/constellation":
+            item_id_raw = (qs.get("item_id") or [""])[0]
+            item_id = int(item_id_raw) if item_id_raw.isdigit() else None
+            session_id = (qs.get("session_id") or [""])[0]
+            folder = (qs.get("folder") or [""])[0]
+            domain = (qs.get("domain") or [""])[0]
+            limit = min(80, max(1, int((qs.get("limit") or ["60"])[0])))
+            res = vault.get_constellation(
+                item_id=item_id,
+                session_id=session_id,
+                folder=folder,
+                domain=domain,
+                limit=limit,
+            )
+            self._send_json(res)
+            return
+
         if path == "/api/clusters":
             conn = vault.get_conn()
             rows = conn.execute(
@@ -342,6 +359,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                     int(body["id"]),
                     new_window=bool(body.get("new_window", False)),
                     background=bool(body.get("background", False)),
+                    pop_from_ghost=bool(body.get("pop_from_ghost", True)),
                 )
                 self._send_json(res)
                 return
@@ -352,6 +370,22 @@ class TabOSHandler(BaseHTTPRequestHandler):
                     ids,
                     new_window=bool(body.get("new_window", False)),
                     background=bool(body.get("background", True)),
+                    pop_from_ghost=bool(body.get("pop_from_ghost", True)),
+                )
+                self._send_json(res)
+                return
+
+            if path == "/api/thaw-constellation":
+                item_id_val = body.get("item_id")
+                item_id = int(item_id_val) if item_id_val is not None and str(item_id_val).isdigit() else None
+                res = cb.thaw_constellation(
+                    item_id=item_id,
+                    session_id=str(body.get("session_id") or ""),
+                    folder=str(body.get("folder") or ""),
+                    domain=str(body.get("domain") or ""),
+                    new_window=bool(body.get("new_window", True)),
+                    background=bool(body.get("background", False)),
+                    pop_from_ghost=bool(body.get("pop_from_ghost", True)),
                 )
                 self._send_json(res)
                 return
@@ -421,6 +455,13 @@ class TabOSHandler(BaseHTTPRequestHandler):
                         conn.execute("UPDATE items SET status='trashed' WHERE id=?", (item_id,))
                     elif action == "archive":
                         conn.execute("UPDATE items SET kind='archive', status='cold' WHERE id=?", (item_id,))
+                    elif action == "thawed":
+                        conn.execute(
+                            "UPDATE items SET last_opened_at=?, visit_count=visit_count+1, status=CASE WHEN kind='ghost_tab' THEN 'thawed' ELSE status END WHERE id=?",
+                            (int(time.time()), item_id),
+                        )
+                    elif action == "restore_ghost":
+                        conn.execute("UPDATE items SET kind='ghost_tab', status='warm' WHERE id=?", (item_id,))
                 conn.close()
                 self._send_json({"ok": True})
                 return

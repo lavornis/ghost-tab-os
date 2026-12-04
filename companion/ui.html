@@ -666,6 +666,147 @@
       font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
     }
     .l-row { grid-template-columns: 24px 96px 1fr auto; }
+
+    /* Interactive Browser-Window Constellation Preview (Hover Popover + Full Modal) */
+    .hover-constellation {
+      position: fixed; z-index: 160;
+      width: min(640px, 92vw);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      box-shadow: 0 22px 54px rgba(15, 23, 42, 0.28);
+      overflow: hidden;
+      display: none;
+      flex-direction: column;
+    }
+    .hover-constellation.show { display: flex; }
+
+    .con-overlay {
+      position: fixed; inset: 0; z-index: 200;
+      background: rgba(15, 23, 42, 0.52);
+      backdrop-filter: blur(6px);
+      display: none; align-items: center; justify-content: center;
+      padding: 20px;
+    }
+    .con-overlay.show { display: flex; }
+    .con-modal {
+      width: min(1080px, 95vw);
+      max-height: 90vh;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      box-shadow: 0 28px 70px rgba(15, 23, 42, 0.35);
+      display: flex; flex-direction: column;
+      overflow: hidden;
+    }
+    .browser-chrome {
+      background: var(--surface-soft);
+      border-bottom: 1px solid var(--border);
+      padding: 9px 12px 0;
+      display: flex; flex-direction: column; gap: 7px;
+    }
+    .browser-toprow {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .traffic-dots { display: flex; gap: 6px; align-items: center; }
+    .traffic-dots span { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .traffic-dots .d-r { background: #ff5f57; }
+    .traffic-dots .d-y { background: #febc2e; }
+    .traffic-dots .d-g { background: #28c840; }
+    .browser-title { font-size: 12.5px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; }
+    .browser-strip {
+      display: flex; gap: 4px; overflow-x: auto; padding-bottom: 0;
+      scrollbar-width: thin;
+    }
+    .b-tab {
+      flex: 0 0 auto; max-width: 170px; min-width: 92px;
+      display: flex; align-items: center; gap: 6px;
+      padding: 6px 10px;
+      border-radius: 9px 9px 0 0;
+      border: 1px solid transparent; border-bottom: none;
+      background: transparent;
+      color: var(--text-2);
+      font-size: 11.8px; font-weight: 500;
+      cursor: pointer; user-select: none;
+      transition: background 0.1s;
+    }
+    .b-tab:hover { background: var(--hover); color: var(--text); }
+    .b-tab.active-btab {
+      background: var(--surface); color: var(--text); font-weight: 700;
+      border-color: var(--border);
+      box-shadow: 0 -1px 4px rgba(15,23,42,0.06);
+    }
+    .b-tab.highlight-btab { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .b-tab.is-thawed { opacity: 0.52; }
+    .b-tab img { width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; }
+    .b-tab span.bt-lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .browser-addr {
+      display: flex; align-items: center; gap: 8px;
+      padding: 7px 12px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .browser-urlbox {
+      flex: 1; min-width: 0;
+      background: var(--surface-soft); border: 1px solid var(--border);
+      border-radius: 8px; padding: 4px 10px;
+      font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .browser-stage {
+      padding: 14px;
+      overflow-y: auto;
+      display: flex; flex-direction: column; gap: 12px;
+      background: var(--bg);
+    }
+    .stage-preview-wrap {
+      display: grid; grid-template-columns: minmax(260px, 1.35fr) 1fr; gap: 14px; align-items: start;
+    }
+    .stage-preview-shot {
+      aspect-ratio: 16 / 9; border-radius: 11px; overflow: hidden;
+      border: 1px solid var(--border); background: var(--surface-soft);
+      position: relative; box-shadow: var(--shadow-sm);
+    }
+    .stage-preview-shot img.shot { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .stage-preview-info { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .stage-preview-info h3 { margin: 0; font-size: 15.5px; line-height: 1.35; }
+    .stage-preview-info p { margin: 0; font-size: 12.8px; color: var(--text-2); line-height: 1.45; }
+    .con-wall {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+      gap: 10px;
+    }
+    .con-wall-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      overflow: hidden; cursor: pointer; display: flex; flex-direction: column;
+      transition: all 0.12s;
+    }
+    .con-wall-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .con-wall-card.highlight-btab { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .con-wall-card.is-thawed { opacity: 0.55; }
+    .con-wall-thumb { aspect-ratio: 16 / 9; background: var(--surface-soft); position: relative; overflow: hidden; }
+    .con-wall-thumb img.shot { width: 100%; height: 100%; object-fit: cover; }
+    .con-wall-body { padding: 7px 9px; display: flex; flex-direction: column; gap: 4px; }
+    .con-wall-title { font-size: 12px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .con-foot {
+      padding: 10px 14px; border-top: 1px solid var(--border); background: var(--surface);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .group-btn {
+      background: var(--accent-soft) !important;
+      color: var(--accent) !important;
+      border-color: transparent !important;
+      font-weight: 700 !important;
+    }
+    .group-btn:hover { background: var(--accent) !important; color: #fff !important; }
+    .toast { display: flex; align-items: center; gap: 10px; pointer-events: auto; }
+    .toast button.toast-undo {
+      background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.35);
+      padding: 2px 8px; border-radius: 6px; font-size: 11.5px; cursor: pointer;
+    }
+    @media (max-width: 720px) {
+      .stage-preview-wrap { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
@@ -747,6 +888,12 @@
       </div>
       <div id="content"></div>
     </main>
+  </div>
+
+  <div class="hover-constellation" id="hoverPreview" onmouseenter="keepHoverPreview()" onmouseleave="scheduleHideHoverPreview()"></div>
+
+  <div class="con-overlay" id="conOverlay" onclick="if(event.target===this) closeConstellationModal()">
+    <div class="con-modal" id="conModal"></div>
   </div>
 
   <div class="toast" id="toast"></div>
@@ -839,11 +986,23 @@
       history.replaceState(null, '', qs ? ('?' + qs) : '/');
     }
 
-    function toast(msg) {
+    let toastTimer = null;
+    function toast(msg, undoFn = null) {
       const el = document.getElementById('toast');
-      el.textContent = msg;
+      el.innerHTML = '';
+      const sp = document.createElement('span');
+      sp.textContent = msg;
+      el.appendChild(sp);
+      if (undoFn) {
+        const btn = document.createElement('button');
+        btn.className = 'toast-undo';
+        btn.textContent = '↩ Rückgängig';
+        btn.onclick = () => { el.classList.remove('show'); undoFn(); };
+        el.appendChild(btn);
+      }
       el.classList.add('show');
-      setTimeout(() => el.classList.remove('show'), 3200);
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), undoFn ? 5500 : 3200);
     }
 
     function esc(s) {
@@ -1045,7 +1204,10 @@
                   : `<div class="bt-slot"><img class="fav" src="${favUrl(p.domain)}" onerror="this.style.display='none'" /></div>`;
               }).join('');
               return `
-                <div class="batch-card ${isAct ? 'active-batch' : ''}" onclick="filterGhostStack(${JSON.stringify(b.folder).replace(/"/g, '&quot;')})">
+                <div class="batch-card ${isAct ? 'active-batch' : ''}"
+                     onmouseenter="scheduleHoverBatch(${bIdx}, this)"
+                     onmouseleave="scheduleHideHoverPreview()"
+                     onclick="filterGhostStack(${JSON.stringify(b.folder).replace(/"/g, '&quot;')})">
                   <div class="batch-thumbs">${thumbsHtml}</div>
                   <div class="batch-title" title="${esc(b.folder)}">${esc(b.folder)}</div>
                   <div class="batch-meta">
@@ -1053,8 +1215,8 @@
                     <span>${fmtTime(b.latest_at)}</span>
                   </div>
                   <div class="batch-acts" onclick="event.stopPropagation()">
-                    <button class="sm ${isAct ? 'primary' : ''}" onclick="filterGhostStack(${JSON.stringify(b.folder).replace(/"/g, '&quot;')})">👁 Ansehen</button>
-                    <button class="sm" onclick="restoreBatchByIndex(${bIdx})" title="Alle Tabs dieses Stapels im Hintergrund in Comet öffnen">↩ Öffnen</button>
+                    <button class="sm" onclick="openConstellationModal({folder:${JSON.stringify(b.folder).replace(/"/g, '&quot;')}, session_id:${JSON.stringify(b.session_id || '').replace(/"/g, '&quot;')}})" title="Alle ${b.count} Tabs als Browser-Fenster-Konstellation ansehen">🪟 Vorschau</button>
+                    <button class="sm ${isAct ? 'primary' : ''}" onclick="restoreBatchByIndex(${bIdx})" title="Alle Tabs dieses Stapels in Comet wiederherstellen">↩ Öffnen</button>
                   </div>
                 </div>
               `;
@@ -1132,7 +1294,8 @@
                 ${isLive
                   ? `<button class="sm primary" onclick="focusTab(${it.window_idx}, ${it.tab_idx})">🎯 Fokus</button>
                      <button class="sm freeze" onclick="freezeSingleTab(${it.window_idx}, ${it.tab_idx})">❄️</button>`
-                  : `<button class="sm primary" onclick="thawItem(${it.id}, false, true)" title="Im Hintergrund in Comet öffnen (Fokus bleibt hier)">+ Tab</button>
+                  : `${(it.group_count || 0) >= 2 ? `<button class="sm group-btn" onclick="openConstellationModal({item_id:${it.id}})" title="Ganze Tab-Konstellation (${it.group_count} Tabs) ansehen & zusammen öffnen">🪟 ${it.group_count}</button>` : ''}
+                     <button class="sm primary" onclick="thawItem(${it.id}, false, true)" title="Im Hintergrund öffnen & aus Seitenliste entfernen">+ Tab</button>
                      <button class="sm" onclick="thawItem(${it.id}, false, false)" title="Öffnen und sofort zu Comet wechseln">↗</button>
                      <button class="sm" onclick="itemAction(${it.id}, 'pin')">📌</button>
                      <button class="sm danger" onclick="itemAction(${it.id}, 'trash')">✕</button>`
@@ -1169,7 +1332,8 @@
                   ${isLive
                     ? `<button class="sm primary" onclick="focusTab(${it.window_idx}, ${it.tab_idx})">🎯</button>
                        <button class="sm freeze" onclick="freezeSingleTab(${it.window_idx}, ${it.tab_idx})">❄️</button>`
-                    : `<button class="sm primary" onclick="thawItem(${it.id}, false, true)" title="Im Hintergrund in Comet öffnen (Fokus bleibt hier)">+ Tab</button>
+                    : `${(it.group_count || 0) >= 2 ? `<button class="sm group-btn" onclick="openConstellationModal({item_id:${it.id}})" title="Ganze Tab-Konstellation (${it.group_count} Tabs) ansehen & zusammen öffnen">🪟 ${it.group_count}</button>` : ''}
+                       <button class="sm primary" onclick="thawItem(${it.id}, false, true)" title="Im Hintergrund öffnen & aus Liste entfernen">+ Tab</button>
                        <button class="sm" onclick="thawItem(${it.id}, false, false)" title="Öffnen und direkt zu Comet wechseln">↗</button>
                        <button class="sm" onclick="itemAction(${it.id}, 'pin')" title="Anpinnen">📌</button>
                        <button class="sm danger" onclick="itemAction(${it.id}, 'trash')" title="Löschen">✕</button>`
@@ -1297,9 +1461,10 @@
             </div>
           </div>
           <div style="display:flex;gap:7px;flex-wrap:wrap">
-            <button class="primary sm" onclick="contextSwap('${esc(s.id)}', true)">🔄 Context-Swap</button>
+            <button class="primary sm" onclick="openConstellationModal({session_id:'${esc(s.id)}'})">🪟 Fenster-Vorschau</button>
+            <button class="sm" onclick="contextSwap('${esc(s.id)}', true)">🔄 Context-Swap</button>
             <button class="sm" onclick="contextSwap('${esc(s.id)}', false)">🔥 Neues Fenster</button>
-            <button class="sm" onclick="inspectSession('${esc(s.id)}')">👁 Karten ansehen</button>
+            <button class="sm" onclick="inspectSession('${esc(s.id)}')">👁 Karten</button>
           </div>
         </div>
       `).join('')}</div>`;
@@ -1418,17 +1583,320 @@
       `;
     }
 
+    // --- Hover & Modal Browser-Window Constellation Preview ---
+    let hoverShowTimer = null;
+    let hoverHideTimer = null;
+    let activeHoverBatch = null;
+    let activeHoverTabIdx = 0;
+    let modalConData = null;
+    let modalConActiveIdx = 0;
+    let modalConView = 'window'; // 'window' | 'wall'
+
+    function scheduleHoverBatch(bIdx, cardEl) {
+      clearTimeout(hoverHideTimer);
+      clearTimeout(hoverShowTimer);
+      const rect = cardEl.getBoundingClientRect();
+      hoverShowTimer = setTimeout(() => showHoverBatch(bIdx, rect), 260);
+    }
+    function keepHoverPreview() {
+      clearTimeout(hoverHideTimer);
+    }
+    function scheduleHideHoverPreview() {
+      clearTimeout(hoverShowTimer);
+      clearTimeout(hoverHideTimer);
+      hoverHideTimer = setTimeout(() => {
+        document.getElementById('hoverPreview').classList.remove('show');
+      }, 220);
+    }
+    function showHoverBatch(bIdx, rect) {
+      const batches = (overview && overview.stats && overview.stats.recent_batches) || [];
+      const b = batches[bIdx];
+      if (!b || !(b.tabs || b.previews || []).length) return;
+      activeHoverBatch = { ...b, _bIdx: bIdx, tabs: b.tabs || b.previews || [] };
+      activeHoverTabIdx = 0;
+      renderHoverPopover();
+      const pop = document.getElementById('hoverPreview');
+      pop.classList.add('show');
+      const pw = Math.min(640, window.innerWidth * 0.92);
+      let left = Math.max(12, Math.min(rect.left, window.innerWidth - pw - 14));
+      let top = rect.bottom + 8;
+      if (top + 320 > window.innerHeight) top = Math.max(12, rect.top - 330);
+      pop.style.left = left + 'px';
+      pop.style.top = top + 'px';
+    }
+    function setHoverTab(idx) {
+      activeHoverTabIdx = idx;
+      renderHoverPopover();
+    }
+    function renderHoverPopover() {
+      const b = activeHoverBatch;
+      if (!b) return;
+      const tabs = b.tabs || [];
+      const cur = tabs[activeHoverTabIdx] || tabs[0];
+      if (!cur) return;
+      const tu = getThumbUrl(cur);
+      const [c1, c2] = pastelForDomain(cur.domain);
+      document.getElementById('hoverPreview').innerHTML = `
+        <div class="browser-chrome">
+          <div class="browser-toprow">
+            <div class="browser-title">
+              <span class="traffic-dots"><span class="d-r"></span><span class="d-y"></span><span class="d-g"></span></span>
+              <span>${esc(b.folder)} · <strong>${b.count} Tabs</strong></span>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="sm" onclick="document.getElementById('hoverPreview').classList.remove('show'); openConstellationModal({folder:${JSON.stringify(b.folder).replace(/"/g, '&quot;')}, session_id:${JSON.stringify(b.session_id || '').replace(/"/g, '&quot;')}})">🖼️ Alle ansehen</button>
+              <button class="sm primary" onclick="document.getElementById('hoverPreview').classList.remove('show'); restoreBatchByIndex(${b._bIdx}, true)">🪟 Fenster öffnen</button>
+            </div>
+          </div>
+          <div class="browser-strip">
+            ${tabs.map((t, i) => `
+              <div class="b-tab ${i===activeHoverTabIdx?'active-btab':''}" onmouseenter="setHoverTab(${i})" onclick="thawItem(${t.id}, false, bgOpenMode); document.getElementById('hoverPreview').classList.remove('show')">
+                <img src="${favUrl(t.domain)}" onerror="this.style.display='none'" />
+                <span class="bt-lbl">${esc(t.title || t.domain)}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+        <div class="browser-stage" style="padding:10px">
+          <div class="stage-preview-wrap" style="grid-template-columns:250px 1fr;gap:12px">
+            <div class="stage-preview-shot" onclick="thawItem(${cur.id}, false, bgOpenMode)" style="cursor:pointer">
+              ${tu
+                ? `<img class="shot" src="${esc(tu)}" />`
+                : `<div class="v-fallback" style="--fb-c1:${c1};--fb-c2:${c2}"><div class="v-fb-head"><img src="${favUrl(cur.domain)}" /><span>${esc(cur.domain)}</span></div><div class="v-fb-snippet">${esc((cur.excerpt || cur.title || '').slice(0, 140))}</div></div>`
+              }
+            </div>
+            <div class="stage-preview-info">
+              <div style="font-size:11px;color:var(--muted);font-family:var(--mono)">Tab ${activeHoverTabIdx + 1} von ${tabs.length} · ${esc(cur.domain)}</div>
+              <h3 style="font-size:13.8px">${esc(cur.title || cur.url)}</h3>
+              ${cur.excerpt ? `<p style="font-size:12px">${esc(cur.excerpt.slice(0, 130))}</p>` : ''}
+              <div style="display:flex;gap:6px;margin-top:4px">
+                <button class="sm primary" onclick="thawItem(${cur.id}, false, true); document.getElementById('hoverPreview').classList.remove('show')">+ Diesen Tab öffnen</button>
+                <button class="sm" onclick="thawItem(${cur.id}, false, false); document.getElementById('hoverPreview').classList.remove('show')">↗ Direkt öffnen</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function openConstellationModal({ item_id = null, session_id = '', folder = '', domain = '' } = {}) {
+      document.getElementById('hoverPreview').classList.remove('show');
+      const params = new URLSearchParams();
+      if (item_id) params.set('item_id', String(item_id));
+      if (session_id) params.set('session_id', session_id);
+      if (folder) params.set('folder', folder);
+      if (domain) params.set('domain', domain);
+      const res = await api('/api/constellation?' + params.toString());
+      if (!res.ok || !(res.items || []).length) {
+        toast('Keine Tab-Konstellation gefunden');
+        return;
+      }
+      modalConData = res;
+      const hiIdx = res.highlight_id ? res.items.findIndex(x => Number(x.id) === Number(res.highlight_id)) : 0;
+      modalConActiveIdx = hiIdx >= 0 ? hiIdx : 0;
+      modalConView = 'window';
+      renderConstellationModal();
+      document.getElementById('conOverlay').classList.add('show');
+    }
+
+    function closeConstellationModal() {
+      document.getElementById('conOverlay').classList.remove('show');
+      modalConData = null;
+    }
+    function setModalConTab(idx) {
+      modalConActiveIdx = idx;
+      renderConstellationModal();
+    }
+    function setModalConView(mode) {
+      modalConView = mode;
+      renderConstellationModal();
+    }
+
+    function renderConstellationModal() {
+      const con = modalConData;
+      if (!con) return;
+      const items = con.items || [];
+      const cur = items[modalConActiveIdx] || items[0];
+      const tu = cur ? getThumbUrl(cur) : '';
+      const [c1, c2] = pastelForDomain(cur ? cur.domain : 'x');
+
+      const bodyHtml = modalConView === 'wall'
+        ? `<div class="con-wall">${items.map((it, idx) => {
+            const mtu = getThumbUrl(it);
+            const [mc1, mc2] = pastelForDomain(it.domain);
+            const isHi = Number(it.id) === Number(con.highlight_id);
+            const isTh = it.status === 'thawed';
+            return `
+              <div class="con-wall-card ${isHi?'highlight-btab':''} ${isTh?'is-thawed':''}" onclick="thawFromConstellation(${it.id}, bgOpenMode)">
+                <div class="con-wall-thumb">
+                  ${mtu
+                    ? `<img class="shot" loading="lazy" src="${esc(mtu)}" />`
+                    : `<div class="v-fallback" style="--fb-c1:${mc1};--fb-c2:${mc2};padding:8px"><div class="v-fb-head"><img src="${favUrl(it.domain)}" /><span style="font-size:11px">${esc(it.domain)}</span></div></div>`
+                  }
+                  <span class="thumb-badge-time">#${idx + 1}${isTh ? ' · offen' : ''}</span>
+                </div>
+                <div class="con-wall-body">
+                  <div class="con-wall-title" title="${esc(it.title)}">${esc(it.title || it.url)}</div>
+                  <div style="font-size:11px;color:var(--muted)">${esc(it.domain)}</div>
+                </div>
+              </div>
+            `;
+          }).join('')}</div>`
+        : (cur ? `
+          <div class="stage-preview-wrap">
+            <div class="stage-preview-shot" onclick="thawFromConstellation(${cur.id}, bgOpenMode)" style="cursor:pointer">
+              ${tu
+                ? `<img class="shot" src="${esc(tu)}" />`
+                : `<div class="v-fallback" style="--fb-c1:${c1};--fb-c2:${c2}"><div class="v-fb-head"><img src="${favUrl(cur.domain)}" /><span>${esc(cur.domain)}</span></div><div class="v-fb-snippet">${esc((cur.excerpt || cur.title || '').slice(0, 220))}</div></div>`
+              }
+            </div>
+            <div class="stage-preview-info">
+              <div style="font-size:11.5px;color:var(--muted);font-family:var(--mono)">
+                Tab ${modalConActiveIdx + 1} von ${items.length} · ${esc(cur.domain)}${cur.status === 'thawed' ? ' · bereits aktiviert' : ''}
+              </div>
+              <h3>${esc(cur.title || cur.url)}</h3>
+              ${cur.excerpt ? `<p>${esc(cur.excerpt.slice(0, 260))}</p>` : ''}
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+                <button class="primary" onclick="thawFromConstellation(${cur.id}, true)">+ Im Hintergrund öffnen</button>
+                <button onclick="thawFromConstellation(${cur.id}, false)">↗ Direkt in Comet öffnen</button>
+              </div>
+            </div>
+          </div>
+        ` : '');
+
+      document.getElementById('conModal').innerHTML = `
+        <div class="browser-chrome">
+          <div class="browser-toprow">
+            <div class="browser-title">
+              <span class="traffic-dots"><span class="d-r"></span><span class="d-y"></span><span class="d-g"></span></span>
+              <span>🪟 ${esc(con.label)} · <strong>${items.length} Tabs</strong> (${con.parked_count} geparkt)</span>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <div class="seg-group">
+                <button class="${modalConView==='window'?'active':''}" onclick="setModalConView('window')">🖥️ Browser-Fenster</button>
+                <button class="${modalConView==='wall'?'active':''}" onclick="setModalConView('wall')">🖼️ Alle Miniaturen (${items.length})</button>
+              </div>
+              <button class="sm" onclick="closeConstellationModal()">✕</button>
+            </div>
+          </div>
+          <div class="browser-strip">
+            ${items.map((it, idx) => {
+              const isAct = idx === modalConActiveIdx;
+              const isHi = Number(it.id) === Number(con.highlight_id);
+              const isTh = it.status === 'thawed';
+              return `
+                <div class="b-tab ${isAct?'active-btab':''} ${isHi?'highlight-btab':''} ${isTh?'is-thawed':''}"
+                     onmouseenter="if(modalConView==='window') setModalConTab(${idx})"
+                     onclick="setModalConTab(${idx})"
+                     title="${esc(it.title || it.url)}">
+                  <img src="${favUrl(it.domain)}" onerror="this.style.display='none'" />
+                  <span class="bt-lbl">${esc(it.title || it.domain)}</span>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+        ${cur && modalConView === 'window' ? `
+          <div class="browser-addr">
+            <img src="${favUrl(cur.domain)}" style="width:15px;height:15px;border-radius:3px" onerror="this.style.display='none'" />
+            <div class="browser-urlbox">${esc(cur.url)}</div>
+          </div>
+        ` : ''}
+        <div class="browser-stage">${bodyHtml}</div>
+        <div class="con-foot">
+          <span style="font-size:12px;color:var(--muted)">Fahre über die Tabs oben für die Live-Vorschau · Einzelklick öffnet & entfernt aus der geparkten Liste</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button onclick="restoreWholeConstellation(false)">🧲 Alle ${items.length} im Hintergrund</button>
+            <button class="primary" onclick="restoreWholeConstellation(true)">🪟 Gesamte Konstellation als Fenster öffnen (${items.length})</button>
+          </div>
+        </div>
+      `;
+    }
+
+    async function thawFromConstellation(id, background) {
+      await thawItem(id, false, background);
+      if (modalConData && modalConData.items) {
+        const idx = modalConData.items.findIndex(x => Number(x.id) === Number(id));
+        if (idx >= 0) {
+          modalConData.items[idx].status = 'thawed';
+          modalConData.parked_count = modalConData.items.filter(x => x.status !== 'thawed').length;
+          // Auto-advance preview to next still-parked tab
+          const nextIdx = modalConData.items.findIndex((x, i) => i > idx && x.status !== 'thawed');
+          if (nextIdx >= 0) modalConActiveIdx = nextIdx;
+          renderConstellationModal();
+        }
+      }
+    }
+
+    async function restoreWholeConstellation(newWindow = true) {
+      if (!modalConData) return;
+      const con = modalConData;
+      if (con.total_count > 12 && !confirm(`Alle ${con.total_count} Tabs der Konstellation „${con.label}“ in Comet öffnen?`)) return;
+      const body = { new_window: newWindow, background: !newWindow, pop_from_ghost: true };
+      if (con.group_type === 'session') body.session_id = con.group_key;
+      else if (con.group_type === 'folder') body.folder = con.group_key;
+      else if (con.group_type === 'domain') body.domain = con.group_key;
+      else if (con.highlight_id) body.item_id = con.highlight_id;
+      const r = await api('/api/thaw-constellation', body);
+      if (r.ok) {
+        closeConstellationModal();
+        toast(`🪟 ${r.opened} Tabs aus „${r.label || con.label}“ wiederhergestellt!`);
+        refreshAll(false);
+      }
+    }
+
     // Actions
     async function focusTab(w, t) {
       await api('/api/focus', { window_idx: w, tab_idx: t });
       toast(`Comet Fenster ${w}, Tab ${t} fokussiert`);
     }
     async function thawItem(id, nw, background = bgOpenMode) {
-      const r = await api('/api/thaw', { id, new_window: nw, background: !!background && !nw });
+      const r = await api('/api/thaw', { id, new_window: nw, background: !!background && !nw, pop_from_ghost: true });
       if (r.ok) {
-        openedIds.add(Number(id));
-        checkedIds.delete(Number(id));
-        toast(r.background ? `🧲 Im Hintergrund geöffnet: ${r.title}` : `↗ Geöffnet in Comet: ${r.title}`);
+        const numId = Number(id);
+        checkedIds.delete(numId);
+        if (r.popped) {
+          // Immediately remove popped Ghost-Tab from visible list & batches so there are zero duplicates!
+          searchResults = searchResults.filter(it => Number(it.id) !== numId);
+          if (overview && overview.stats) {
+            overview.stats.ghost_tabs = Math.max(0, (overview.stats.ghost_tabs || 1) - 1);
+            (overview.stats.recent_batches || []).forEach(b => {
+              b.ids = (b.ids || []).filter(x => Number(x) !== numId);
+              if (b.tabs) b.tabs = b.tabs.filter(x => Number(x.id) !== numId);
+              if (b.previews) b.previews = b.previews.filter(x => Number(x.id) !== numId);
+              b.count = b.ids.length;
+            });
+            overview.stats.recent_batches = (overview.stats.recent_batches || []).filter(b => b.count > 0);
+          }
+          renderChrome();
+          renderAfterLocalPop();
+          toast(
+            r.background ? `🧲 Geöffnet & aus Liste entfernt: ${r.title}` : `↗ Geöffnet & entfernt: ${r.title}`,
+            async () => {
+              await api('/api/item-action', { id: numId, action: 'restore_ghost' });
+              toast('↩ Tab wieder in Ghost-Tabs geparkt');
+              refreshAll(false);
+            }
+          );
+        } else {
+          openedIds.add(numId);
+          toast(r.background ? `🧲 Im Hintergrund geöffnet: ${r.title}` : `↗ Geöffnet in Comet: ${r.title}`);
+          renderCurrent();
+        }
+      }
+    }
+    function renderAfterLocalPop() {
+      const q = document.getElementById('searchInput').value.trim();
+      if (q.length > 0) {
+        document.getElementById('content').innerHTML = renderVisualCardsOrList(searchResults, false);
+        return;
+      }
+      if (currentTab === 'ghost') {
+        const showStrip = !activeFilter.tag && !activeFilter.domain && !activeFilter.session_id;
+        document.getElementById('content').innerHTML =
+          (showStrip ? renderRecentBatchesStrip() : '') +
+          renderVisualCardsOrList(searchResults, !activeFilter.folder);
+      } else {
         renderCurrent();
       }
     }
@@ -1446,24 +1914,23 @@
         .map(it => Number(it.id));
       if (!ids.length) return;
       if (ids.length > 15 && !confirm(`${ids.length} Tabs gleichzeitig in Comet öffnen?`)) return;
-      const r = await api('/api/thaw-batch', { ids, new_window: newWindow, background: !newWindow && bgOpenMode });
+      const r = await api('/api/thaw-batch', { ids, new_window: newWindow, background: !newWindow && bgOpenMode, pop_from_ghost: true });
       if (r.ok) {
-        ids.forEach(i => { openedIds.add(i); checkedIds.delete(i); });
-        toast(`⚡ ${r.opened} Tabs ${newWindow ? 'in neuem Fenster' : (r.background ? 'im Hintergrund' : 'in Comet')} geöffnet`);
-        renderCurrent();
+        ids.forEach(i => checkedIds.delete(i));
+        toast(`⚡ ${r.opened} Tabs geöffnet & aus geparkter Liste entfernt`);
+        refreshAll(false);
       }
     }
-    async function restoreBatchByIndex(bIdx) {
+    async function restoreBatchByIndex(bIdx, newWindow = false) {
       const batches = (overview && overview.stats && overview.stats.recent_batches) || [];
       const b = batches[bIdx];
       if (!b || !b.ids || !b.ids.length) return;
-      const ids = b.ids.slice(0, 30);
-      if (ids.length > 10 && !confirm(`Stapel „${b.folder}“ mit ${ids.length} Tabs im Hintergrund in Comet öffnen?`)) return;
-      const r = await api('/api/thaw-batch', { ids, new_window: false, background: bgOpenMode });
+      const ids = b.ids.slice(0, 40);
+      if (ids.length > 10 && !confirm(`Stapel „${b.folder}“ mit ${ids.length} Tabs in Comet wiederherstellen?`)) return;
+      const r = await api('/api/thaw-batch', { ids, new_window: newWindow, background: !newWindow && bgOpenMode, pop_from_ghost: true });
       if (r.ok) {
-        ids.forEach(i => openedIds.add(Number(i)));
         toast(`↩ ${r.opened} Tabs aus „${b.folder}“ wieder geöffnet`);
-        renderCurrent();
+        refreshAll(false);
       }
     }
     async function itemAction(id, action) {
@@ -1537,6 +2004,9 @@
         e.preventDefault();
         document.getElementById('searchInput').focus();
         document.getElementById('searchInput').select();
+      } else if (e.key === 'Escape' && modalConData) {
+        e.preventDefault();
+        closeConstellationModal();
       } else if (!inInput && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         activateNextInQueue();

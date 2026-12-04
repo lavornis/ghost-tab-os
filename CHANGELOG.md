@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.4.0 (2026-12-04) — Visual Browser-Window Constellations, Auto-Pop Side Panel & Chrome Web Store CI
+- **Visuelle Browser-Fenster-Konstellationen (`GET /api/constellation`, `POST /api/thaw-constellation`):**
+  - Hover-over- & Vollbild-Vorschau auf jedem geparkten Stapel und jeder Session zeigt alle Tabs (bis 40+) nebeneinander in einer realistischen Browser-Tab-Leiste (in originaler `tab_idx`-Reihenfolge) mit Live-16:9-Screenshot beim Überfahren und Umschalter **„🖥️ Browser-Fenster“ ↔ „🖼️ Alle Miniaturen“**.
+- **Suche → Ganze Tab-Gruppe wiederherstellen (`🪟 Gruppe (N)`):**
+  - Jeder Treffer in Suche, Ghost-Tabs und Side Panel zeigt jetzt direkt seine zugehörige Gruppen-Größe (`🪟 N`); 1 Klick öffnet die gesamte Themen-/Fenster-Konstellation mit markiertem Suchtreffer und stellt auf Wunsch alle Tabs gemeinsam als Fenster wieder her.
+  - Auto-Reaper gruppiert eingefrorene Tabs jetzt nach ursprünglichem Browser-Fenster (`session_id` + `tab_idx`), damit zusammengehörige Tab-Konstellationen intakt bleiben.
+- **Kein Doppelt-Gemoppelt beim Wieder-Aktivieren (`pop_from_ghost: true`):**
+  - Im Side Panel und auf dem Board verschwindet jeder wiedergeöffnete Ghost-Tab sofort aus der geparkten Liste (`status = 'thawed'`, inkl. `↩ Rückgängig`-Toast), bleibt aber für die Gruppen-Konstellation und Suche erhalten (Bookmarks bleiben unberührt).
+- **Chrome Web Store Ready & CI Auto-Publish:**
+  - `manifest.json` `description` auf `<= 132` Zeichen optimiert, Store-managed Auto-Reload-Weiche (`update_url`), zweisprachige `PRIVACY.md`, anonymisierte Store-Grafiken (`docs/store-assets/`), `scripts/setup_cws_secrets.sh`, `docs/CHROME-WEB-STORE-SETUP.md` sowie automatischer Job `publish-chrome-web-store` in `.github/workflows/release.yml`.
+
 ## v1.3.1 (2026-12-04) — Automatic Extension Auto-Update & Self-Reload
 - **Vollautomatisches Extension-Update (`~/.tab-os/extension/`):** Der Companion (`companion/installer.py`, `companion/server.py`) prüft alle 6 Stunden (sowie über `tabos update-extension` / `POST /api/bridge/update-extension`) auf neue GitHub-Releases, lädt das Extension-ZIP über HTTPS herunter, prüft die **SHA256-Prüfsumme** gegen `SHA256SUMS.txt` (inkl. Zip-Slip-Schutz) und aktualisiert `~/.tab-os/extension/` atomar in-place.
 - **Schleifensicheres Auto-Reload (`extension/background.js`):** Die Erweiterung vergleicht alle 5 Minuten den Content-Fingerprint (`extension_fingerprint` über `GET /api/bridge/status`) und ruft bei geänderter Version automatisch `chrome.runtime.reload()` auf (mit 60-Sekunden-Cooldown & Einmal-Guard, ohne Datenverlust in IndexedDB).

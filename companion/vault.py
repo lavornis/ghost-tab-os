@@ -262,10 +262,12 @@ def init_db(db_path: Path = DB_PATH) -> None:
             END;
             """
         )
-        # Non-destructive migration: ensure `thumb` column exists
+        # Non-destructive migrations: ensure `thumb` and `tab_idx` columns exist
         cols = {r[1] for r in conn.execute("PRAGMA table_info(items)").fetchall()}
         if "thumb" not in cols:
             conn.execute("ALTER TABLE items ADD COLUMN thumb TEXT NOT NULL DEFAULT '';")
+        if "tab_idx" not in cols:
+            conn.execute("ALTER TABLE items ADD COLUMN tab_idx INTEGER NOT NULL DEFAULT 0;")
     conn.close()
 
 
@@ -278,6 +280,7 @@ def upsert_item(
     folder: str = "",
     session_id: str = "",
     window_idx: int = 0,
+    tab_idx: int = 0,
     pinned: int = 0,
     tags: str = "",
     excerpt: str = "",
@@ -298,10 +301,10 @@ def upsert_item(
     row = conn.execute("SELECT id, kind, title, folder, tags, excerpt, visit_count FROM items WHERE url_hash = ?", (h,)).fetchone()
     if row:
         item_id = row["id"]
-        # Upgrade bookmark -> ghost_tab when actively frozen, keeping existing folder/excerpt if richer
+        # Upgrade bookmark -> ghost_tab when actively frozen, keeping fresh constellation folder for ghost_tab
         new_kind = "ghost_tab" if (kind == "ghost_tab" or row["kind"] == "ghost_tab") else kind
         new_title = clean_title or row["title"]
-        new_folder = row["folder"] or folder
+        new_folder = (folder or row["folder"]) if kind == "ghost_tab" else (row["folder"] or folder)
         new_excerpt = excerpt if len(excerpt) > len(row["excerpt"] or "") else (row["excerpt"] or "")
         tag_set = set((row["tags"] or "").split()) | set(merged_tags.split())
         conn.execute(
@@ -309,9 +312,10 @@ def upsert_item(
             UPDATE items
             SET kind=?, title=?, folder=?, session_id=CASE WHEN ? != '' THEN ? ELSE session_id END,
                 window_idx=CASE WHEN ? > 0 THEN ? ELSE window_idx END,
+                tab_idx=CASE WHEN ? > 0 THEN ? ELSE tab_idx END,
                 tags=?, excerpt=?,
                 frozen_at=CASE WHEN ? > 0 THEN ? ELSE frozen_at END,
-                status=CASE WHEN status='trashed' THEN 'warm' ELSE ? END,
+                status=?,
                 visit_count=visit_count+1
             WHERE id=?
             """,
@@ -323,6 +327,8 @@ def upsert_item(
                 session_id,
                 window_idx,
                 window_idx,
+                tab_idx,
+                tab_idx,
                 " ".join(sorted(tag_set)),
                 new_excerpt,
                 f_at,
@@ -335,10 +341,10 @@ def upsert_item(
 
     cur = conn.execute(
         """
-        INSERT INTO items(kind, url, url_hash, title, domain, folder, session_id, window_idx, pinned, tags, excerpt, created_at, frozen_at, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO items(kind, url, url_hash, title, domain, folder, session_id, window_idx, tab_idx, pinned, tags, excerpt, created_at, frozen_at, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (kind, clean_url, h, clean_title or dom or clean_url[:80], dom, folder, session_id, window_idx, pinned, merged_tags, excerpt, c_at, f_at, status),
+        (kind, clean_url, h, clean_title or dom or clean_url[:80], dom, folder, session_id, window_idx, tab_idx, pinned, merged_tags, excerpt, c_at, f_at, status),
     )
     return cur.lastrowid
 
@@ -378,6 +384,8 @@ def search_items(
     if kind and kind != "all":
         where.append("i.kind = ?")
         params.append(kind)
+        if kind == "ghost_tab" and not session_id:
+            where.append("i.status != 'thawed'")
     if folder:
         where.append("i.folder LIKE ?")
         params.append(f"{folder}%")
@@ -398,7 +406,7 @@ def search_items(
             FROM items_fts
             JOIN items i ON i.id = items_fts.rowid
             WHERE items_fts MATCH ? AND {' AND '.join(where)}
-            ORDER BY CASE WHEN i.kind='ghost_tab' THEN 0 ELSE 1 END, rank ASC, i.frozen_at DESC
+            ORDER BY CASE WHEN i.kind='ghost_tab' AND i.status!='thawed' THEN 0 WHEN i.kind='ghost_tab' THEN 1 ELSE 2 END, rank ASC, i.frozen_at DESC
             LIMIT ? OFFSET ?
         """
         rows = conn.execute(sql, [fts_q, *params, limit, offset]).fetchall()
@@ -412,9 +420,157 @@ def search_items(
         """
         rows = conn.execute(sql, [*params, limit, offset]).fetchall()
 
+    items_out = [dict(r) for r in rows]
+
+    # Attach constellation/group counts in 1-2 fast indexed batch queries (<2ms)
+    sids = sorted({it["session_id"] for it in items_out if it.get("session_id")})
+    flds = sorted({it["folder"] for it in items_out if it.get("folder")})
+    sid_counts: dict[str, int] = {}
+    fld_counts: dict[str, int] = {}
+    if sids:
+        ph = ",".join("?" for _ in sids)
+        sid_counts = dict(
+            conn.execute(
+                f"SELECT session_id, COUNT(*) FROM items WHERE status != 'trashed' AND session_id IN ({ph}) GROUP BY session_id",
+                sids,
+            ).fetchall()
+        )
+    if flds:
+        ph = ",".join("?" for _ in flds)
+        fld_counts = dict(
+            conn.execute(
+                f"SELECT folder, COUNT(*) FROM items WHERE status != 'trashed' AND folder IN ({ph}) GROUP BY folder",
+                flds,
+            ).fetchall()
+        )
+
+    for it in items_out:
+        sid = it.get("session_id") or ""
+        fld = it.get("folder") or ""
+        sc = sid_counts.get(sid, 0) if sid else 0
+        fc = fld_counts.get(fld, 0) if fld else 0
+        if sc >= 2:
+            it["group_type"] = "session"
+            it["group_key"] = sid
+            it["group_count"] = sc
+        elif fc >= 2:
+            it["group_type"] = "folder"
+            it["group_key"] = fld
+            it["group_count"] = fc
+        else:
+            it["group_type"] = ""
+            it["group_key"] = ""
+            it["group_count"] = 1
+
     conn.close()
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-    return [dict(r) for r in rows], elapsed_ms
+    return items_out, elapsed_ms
+
+
+def get_constellation(
+    *,
+    item_id: int | None = None,
+    session_id: str = "",
+    folder: str = "",
+    domain: str = "",
+    limit: int = 60,
+) -> dict[str, Any]:
+    """
+    Returns the complete visual tab constellation (window/session/folder/topic)
+    ordered in original left-to-right browser tab order (`tab_idx ASC, id ASC`).
+    """
+    conn = get_conn()
+    highlight_id = int(item_id) if item_id else 0
+    gtype = ""
+    gkey = ""
+    label = ""
+
+    if highlight_id and not session_id and not folder:
+        row = conn.execute(
+            "SELECT id, session_id, folder, domain, title FROM items WHERE id = ?",
+            (highlight_id,),
+        ).fetchone()
+        if not row:
+            conn.close()
+            return {"ok": False, "error": "Item not found", "items": []}
+        if row["session_id"]:
+            cnt = conn.execute(
+                "SELECT COUNT(*) FROM items WHERE status != 'trashed' AND session_id = ?",
+                (row["session_id"],),
+            ).fetchone()[0]
+            if cnt >= 2:
+                session_id = row["session_id"]
+        if not session_id and row["folder"]:
+            cnt = conn.execute(
+                "SELECT COUNT(*) FROM items WHERE status != 'trashed' AND folder = ?",
+                (row["folder"],),
+            ).fetchone()[0]
+            if cnt >= 2:
+                folder = row["folder"]
+        if not session_id and not folder and row["domain"]:
+            domain = row["domain"]
+
+    rows = []
+    if session_id:
+        gtype = "session"
+        gkey = session_id
+        srow = conn.execute("SELECT name FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        rows = conn.execute(
+            """
+            SELECT id, kind, url, title, domain, folder, session_id, window_idx, tab_idx,
+                   pinned, tags, excerpt, thumb, frozen_at, created_at, status
+            FROM items
+            WHERE status != 'trashed' AND session_id = ?
+            ORDER BY CASE WHEN tab_idx > 0 THEN tab_idx ELSE 99999 END ASC, id ASC
+            LIMIT ?
+            """,
+            (session_id, int(limit)),
+        ).fetchall()
+        label = (srow["name"] if srow else "") or (rows[0]["folder"] if rows and rows[0]["folder"] else session_id)
+    elif folder:
+        gtype = "folder"
+        gkey = folder
+        label = folder
+        rows = conn.execute(
+            """
+            SELECT id, kind, url, title, domain, folder, session_id, window_idx, tab_idx,
+                   pinned, tags, excerpt, thumb, frozen_at, created_at, status
+            FROM items
+            WHERE status != 'trashed' AND folder = ?
+            ORDER BY CASE WHEN tab_idx > 0 THEN tab_idx ELSE 99999 END ASC, frozen_at DESC, id ASC
+            LIMIT ?
+            """,
+            (folder, int(limit)),
+        ).fetchall()
+    elif domain:
+        gtype = "domain"
+        gkey = domain.lower()
+        label = f"Thema: {domain.lower()}"
+        rows = conn.execute(
+            """
+            SELECT id, kind, url, title, domain, folder, session_id, window_idx, tab_idx,
+                   pinned, tags, excerpt, thumb, frozen_at, created_at, status
+            FROM items
+            WHERE status != 'trashed' AND domain = ?
+            ORDER BY CASE WHEN kind='ghost_tab' THEN 0 ELSE 1 END, frozen_at DESC, id DESC
+            LIMIT ?
+            """,
+            (domain.lower(), int(limit)),
+        ).fetchall()
+
+    conn.close()
+    items_list = [dict(r) for r in rows]
+    parked_count = sum(1 for it in items_list if it.get("status") != "thawed")
+    return {
+        "ok": True,
+        "group_type": gtype,
+        "group_key": gkey,
+        "label": label or "Tab-Konstellation",
+        "highlight_id": highlight_id,
+        "total_count": len(items_list),
+        "parked_count": parked_count,
+        "items": items_list,
+    }
 
 
 def list_folder_view(prefix: str = "", limit: int = 120, offset: int = 0) -> dict[str, Any]:
@@ -514,8 +670,9 @@ def list_folder_view(prefix: str = "", limit: int = 120, offset: int = 0) -> dic
 
 def get_recent_batches(limit: int = 12) -> list[dict[str, Any]]:
     """
-    Groups recently frozen ghost_tabs by their folder/stack name so users can
-    immediately overview and 1-click restore or step through recent tab stacks.
+    Groups currently parked (not yet thawed) ghost_tabs by their folder/stack name
+    and returns up to 40 ordered tabs per stack for instant visual browser-window
+    hover previews and 1-click full-constellation restore.
     """
     conn = get_conn()
     rows = conn.execute(
@@ -523,9 +680,10 @@ def get_recent_batches(limit: int = 12) -> list[dict[str, Any]]:
         SELECT
             CASE WHEN folder != '' THEN folder ELSE 'Eingefroren' END AS stack_name,
             COUNT(*) AS cnt,
-            MAX(COALESCE(NULLIF(frozen_at, 0), created_at)) AS latest_ts
+            MAX(COALESCE(NULLIF(frozen_at, 0), created_at)) AS latest_ts,
+            MAX(session_id) AS sid
         FROM items
-        WHERE status != 'trashed' AND kind = 'ghost_tab'
+        WHERE status NOT IN ('trashed', 'thawed') AND kind = 'ghost_tab'
         GROUP BY stack_name
         ORDER BY latest_ts DESC
         LIMIT ?
@@ -538,11 +696,12 @@ def get_recent_batches(limit: int = 12) -> list[dict[str, Any]]:
         sname = r["stack_name"]
         items = conn.execute(
             """
-            SELECT id, title, url, domain, thumb, frozen_at, created_at
+            SELECT id, title, url, domain, thumb, excerpt, tab_idx, window_idx, frozen_at, created_at
             FROM items
-            WHERE status != 'trashed' AND kind = 'ghost_tab'
+            WHERE status NOT IN ('trashed', 'thawed') AND kind = 'ghost_tab'
               AND (CASE WHEN folder != '' THEN folder ELSE 'Eingefroren' END) = ?
-            ORDER BY COALESCE(NULLIF(frozen_at, 0), created_at) DESC, id DESC
+            ORDER BY CASE WHEN tab_idx > 0 THEN tab_idx ELSE 99999 END ASC,
+                     COALESCE(NULLIF(frozen_at, 0), created_at) DESC, id ASC
             LIMIT 40
             """,
             (sname,),
@@ -553,23 +712,29 @@ def get_recent_batches(limit: int = 12) -> list[dict[str, Any]]:
             if d:
                 dom_counts[d] = dom_counts.get(d, 0) + 1
         top_doms = [d for d, _ in sorted(dom_counts.items(), key=lambda x: -x[1])[:3]]
+        compact_tabs = [
+            {
+                "id": it["id"],
+                "title": it["title"],
+                "url": it["url"],
+                "domain": it["domain"],
+                "thumb": it["thumb"],
+                "excerpt": (it["excerpt"] or "")[:160],
+                "tab_idx": it["tab_idx"],
+                "window_idx": it["window_idx"],
+            }
+            for it in items
+        ]
         batches.append(
             {
                 "folder": sname,
+                "session_id": r["sid"] or "",
                 "count": r["cnt"],
                 "latest_at": r["latest_ts"],
                 "ids": [it["id"] for it in items],
                 "domains": top_doms,
-                "previews": [
-                    {
-                        "id": it["id"],
-                        "title": it["title"],
-                        "url": it["url"],
-                        "domain": it["domain"],
-                        "thumb": it["thumb"],
-                    }
-                    for it in items[:4]
-                ],
+                "previews": compact_tabs[:4],
+                "tabs": compact_tabs,
             }
         )
     conn.close()
@@ -579,13 +744,15 @@ def get_recent_batches(limit: int = 12) -> list[dict[str, Any]]:
 def get_stats() -> dict[str, Any]:
     conn = get_conn()
     counts = dict(
-        conn.execute("SELECT kind, COUNT(*) FROM items WHERE status != 'trashed' GROUP BY kind").fetchall()
+        conn.execute(
+            "SELECT kind, COUNT(*) FROM items WHERE status != 'trashed' AND NOT (kind='ghost_tab' AND status='thawed') GROUP BY kind"
+        ).fetchall()
     )
     sessions_cnt = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
     top_domains = [
         {"domain": r[0], "count": r[1]}
         for r in conn.execute(
-            "SELECT domain, COUNT(*) c FROM items WHERE status != 'trashed' AND kind='ghost_tab' AND domain != '' GROUP BY domain ORDER BY c DESC LIMIT 16"
+            "SELECT domain, COUNT(*) c FROM items WHERE status NOT IN ('trashed', 'thawed') AND kind='ghost_tab' AND domain != '' GROUP BY domain ORDER BY c DESC LIMIT 16"
         ).fetchall()
     ]
     top_folders = [
@@ -594,7 +761,9 @@ def get_stats() -> dict[str, Any]:
             "SELECT folder, COUNT(*) c FROM items WHERE status != 'trashed' AND folder != '' GROUP BY folder ORDER BY c DESC LIMIT 25"
         ).fetchall()
     ]
-    tags_raw = conn.execute("SELECT tags FROM items WHERE status != 'trashed' AND kind='ghost_tab' AND tags != ''").fetchall()
+    tags_raw = conn.execute(
+        "SELECT tags FROM items WHERE status NOT IN ('trashed', 'thawed') AND kind='ghost_tab' AND tags != ''"
+    ).fetchall()
     tag_counts: dict[str, int] = {}
     for (ts,) in tags_raw:
         for t in ts.split():
