@@ -43,9 +43,15 @@ def _get_favicon_png() -> bytes:
 def _reaper_loop() -> None:
     while True:
         try:
-            cb.run_reaper_tick()
-        except Exception:
-            pass
+            res = cb.run_reaper_tick()
+            if res.get("reaped", 0) > 0:
+                reasons = ",".join(res.get("reasons", [])) or "idle"
+                print(
+                    f"[reaper] froze {res['reaped']} tabs (live={res.get('live_tabs')}, ram={res.get('ram_gb', 0):.2f}GB, rules={reasons})",
+                    flush=True,
+                )
+        except Exception as exc:
+            print(f"[reaper] tick error: {exc}", flush=True)
         time.sleep(60)
 
 
@@ -376,11 +382,16 @@ class TabOSHandler(BaseHTTPRequestHandler):
 
             if path == "/api/config":
                 cfg = vault.load_config()
-                for k in ("auto_reaper_enabled", "idle_minutes", "max_live_tabs", "enrich_on_freeze", "whitelist_domains"):
+                for k in ("auto_reaper_enabled", "idle_minutes", "max_live_tabs", "max_comet_ram_gb", "min_tab_grace_minutes", "enrich_on_freeze", "whitelist_domains"):
                     if k in body:
                         cfg[k] = body[k]
                 vault.save_config(cfg)
                 self._send_json({"ok": True, "config": cfg})
+                return
+
+            if path == "/api/reaper/tick":
+                res = cb.run_reaper_tick()
+                self._send_json({"ok": True, **res})
                 return
 
             if path == "/api/slim-bookmarks":

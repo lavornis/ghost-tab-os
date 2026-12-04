@@ -69,6 +69,8 @@ def main() -> None:
     p_reap = sub.add_parser("reaper", help="Toggle or run auto-reaper")
     p_reap.add_argument("action", choices=["on", "off", "tick", "status"])
     p_reap.add_argument("--minutes", type=int, default=None)
+    p_reap.add_argument("--max-tabs", type=int, default=None)
+    p_reap.add_argument("--max-ram", type=float, default=None)
 
     args = parser.parse_args()
     vault.init_db()
@@ -79,7 +81,10 @@ def main() -> None:
         cfg = vault.load_config()
         print(f"Comet:      {'aktiv' if t['running'] else 'aus'} | {t['procs']} Prozesse ({t['renderers']} Renderer) | {t['rss_gb']} GB RAM | {t['cpu_pct']}% CPU")
         print(f"Vault:      {s['ghost_tabs']} Ghost-Tabs | {s['bookmarks']:,} Bookmarks | {s['sessions_count']} Sessions | DB: {s['db_mb']} MB")
-        print(f"AutoReaper: {'AN' if cfg.get('auto_reaper_enabled') else 'AUS'} (Idle-Limit: {cfg.get('idle_minutes')} Min)")
+        print(
+            f"AutoReaper: {'AN' if cfg.get('auto_reaper_enabled') else 'AUS'} "
+            f"(Idle: {cfg.get('idle_minutes')} Min · Tab-Cap: {cfg.get('max_live_tabs', 15)} · RAM-Bremse: {cfg.get('max_comet_ram_gb', 6.5)} GB)"
+        )
         return
 
     if args.cmd == "open":
@@ -201,12 +206,22 @@ def main() -> None:
             cfg["auto_reaper_enabled"] = args.action == "on"
             if args.minutes:
                 cfg["idle_minutes"] = args.minutes
+            if args.max_tabs:
+                cfg["max_live_tabs"] = args.max_tabs
+            if args.max_ram:
+                cfg["max_comet_ram_gb"] = args.max_ram
             vault.save_config(cfg)
-            print(f"Auto-Reaper: {'AN' if cfg['auto_reaper_enabled'] else 'AUS'} ({cfg['idle_minutes']} Min)")
+            print(
+                f"Auto-Reaper: {'AN' if cfg['auto_reaper_enabled'] else 'AUS'} "
+                f"(Idle: {cfg['idle_minutes']}m · Tab-Cap: {cfg.get('max_live_tabs', 15)} · RAM: {cfg.get('max_comet_ram_gb', 6.5)} GB)"
+            )
         elif args.action == "tick":
             print(json.dumps(cb.run_reaper_tick(), ensure_ascii=False))
         else:
-            print(f"Auto-Reaper: {'AN' if cfg.get('auto_reaper_enabled') else 'AUS'} ({cfg.get('idle_minutes')} Min)")
+            print(
+                f"Auto-Reaper: {'AN' if cfg.get('auto_reaper_enabled') else 'AUS'} "
+                f"(Idle: {cfg.get('idle_minutes')}m · Tab-Cap: {cfg.get('max_live_tabs', 15)} · RAM: {cfg.get('max_comet_ram_gb', 6.5)} GB)"
+            )
 
 
 if __name__ == "__main__":

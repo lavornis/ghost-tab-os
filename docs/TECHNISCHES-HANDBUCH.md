@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.2.1` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.2.2` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -122,6 +122,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `POST` | `/api/freeze-window` | Friert ein bestimmtes Fenster als Workspace-Session ein |
 | `POST` | `/api/item-action` | Pin / Archive / Trash auf einem Item |
 | `POST` | `/api/open-url` | Öffnet eine beliebige URL im Browser |
+| `POST` | `/api/reaper/tick` | API-Endpunkt |
 | `POST` | `/api/slim-bookmarks` | Smart-Hybrid-Slimmer für Chromium-Bookmarks |
 | `POST` | `/api/snapshot-all` | Nicht-destruktiver Snapshot aller offenen Fenster |
 | `POST` | `/api/thaw` | Taut einen Ghost-Tab oder Bookmark im Browser auf |

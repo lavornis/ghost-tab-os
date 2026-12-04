@@ -156,16 +156,24 @@ def list_live_tabs() -> list[dict[str, Any]]:
         return []
 
     tabs: list[dict[str, Any]] = []
-    if not raw.strip():
+    cleaned_raw = raw.rstrip("\r\n")
+    if not cleaned_raw:
         return tabs
 
-    for entry in raw.split("\x1e"):
+    for entry in cleaned_raw.split("\x1e"):
         if not entry:
             continue
         parts = entry.split("\x1f")
         if len(parts) < 6:
             continue
-        w_idx, w_id, t_idx, is_act, title, url = parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+        w_idx, w_id, t_idx, is_act, title, url = (
+            parts[0].strip(),
+            parts[1].strip(),
+            parts[2].strip(),
+            parts[3].strip(),
+            parts[4],
+            parts[5].rstrip("\r\n"),
+        )
         clean_url, clean_title, _ = unwrap_url(url, title)
         tabs.append(
             {
@@ -176,6 +184,7 @@ def list_live_tabs() -> list[dict[str, Any]]:
                 "title": (clean_title or title or clean_url[:80]).strip(),
                 "url": clean_url or url,
                 "raw_url": url,
+                "suspended": bool(clean_url and clean_url != url),
                 "domain": extract_domain(clean_url or url),
             }
         )
@@ -258,23 +267,39 @@ def open_urls_in_new_window(urls: list[str]) -> int:
     return len(clean_urls)
 
 
-def _close_tab_matching(window_idx: int, tab_idx: int, expected_url: str) -> bool:
+def _close_tab_matching(window_idx: int, tab_idx: int, expected_url: str, window_id: str = "") -> bool:
     script = '''
     on run argv
         set wIdx to (item 1 of argv) as integer
         set tIdx to (item 2 of argv) as integer
         set expUrl to item 3 of argv
+        set wId to item 4 of argv
         tell application "Comet"
-            if (count of windows) >= wIdx then
-                set w to window wIdx
-                if (count of tabs of w) >= tIdx then
-                    set t to tab tIdx of w
+            set targetWin to missing value
+            if wId is not "" then
+                repeat with cand in windows
+                    try
+                        if (id of cand as text) is equal to wId then
+                            set targetWin to cand
+                            exit repeat
+                        end if
+                    end try
+                end repeat
+            end if
+            if targetWin is missing value and (count of windows) >= wIdx then
+                set targetWin to window wIdx
+            end if
+            if targetWin is not missing value then
+                set tabCount to count of tabs of targetWin
+                if tabCount >= tIdx then
+                    set t to tab tIdx of targetWin
                     if (URL of t) is equal to expUrl then
                         close t
                         return "closed"
                     end if
                 end if
-                repeat with t in (reverse of (tabs of w))
+                repeat with i from tabCount to 1 by -1
+                    set t to tab i of targetWin
                     if (URL of t) is equal to expUrl then
                         close t
                         return "closed"
@@ -285,7 +310,11 @@ def _close_tab_matching(window_idx: int, tab_idx: int, expected_url: str) -> boo
         end tell
     end run
     '''
-    res = _run_osascript(script, args=[str(int(window_idx)), str(int(tab_idx)), expected_url], timeout=6.0).strip()
+    res = _run_osascript(
+        script,
+        args=[str(int(window_idx)), str(int(tab_idx)), expected_url, str(window_id or "")],
+        timeout=6.0,
+    ).strip()
     return res == "closed"
 
 
@@ -607,8 +636,13 @@ def _save_activity(act: dict[str, int]) -> None:
 
 def run_reaper_tick() -> dict[str, Any]:
     """
-    Tracks active tab touch times. If auto_reaper_enabled=True in config,
-    evicts non-whitelisted idle tabs older than idle_minutes into vault.db.
+    3-Rule Smart Auto-Reaper (runs every 60s):
+      1. Idle rule:     Freeze any non-whitelisted background tab untouched >= idle_minutes.
+      2. Tab-cap rule:  If live non-whitelisted tabs > max_live_tabs, freeze oldest background tabs
+                        (older than min_tab_grace_minutes) until back within max_live_tabs.
+      3. RAM brake:     If Comet RSS > max_comet_ram_gb, proactively freeze up to 12 oldest
+                        background tabs (older than min_tab_grace_minutes) immediately!
+    Always spares: front window active tab, whitelisted domains, and Ghost-Tab OS own board.
     """
     cfg = load_config()
     if not is_comet_running():
@@ -618,26 +652,29 @@ def run_reaper_tick() -> dict[str, Any]:
     now = int(time.time())
     act = _load_activity()
 
-    # Record current tabs; update last-active timestamp for front window's active tab
     live_keys = set()
     for t in tabs:
-        key = f"{t['window_id']}:{t['raw_url']}"
+        key = f"{t['window_id']}:{t['url']}"
+        legacy_key = f"{t['window_id']}:{t['raw_url']}"
         live_keys.add(key)
         if key not in act:
-            act[key] = now
+            act[key] = act.get(legacy_key, now)
         if t["window_idx"] == 1 and t["active"]:
             act[key] = now
 
-    # Prune closed tabs from activity map
     act = {k: v for k, v in act.items() if k in live_keys}
     _save_activity(act)
 
     if not cfg.get("auto_reaper_enabled", False):
         return {"reaped": 0, "live_tabs": len(tabs), "enabled": False}
 
-    idle_sec = max(5, int(cfg.get("idle_minutes", 45))) * 60
+    idle_sec = max(3, int(cfg.get("idle_minutes", 20))) * 60
+    grace_sec = max(1, int(cfg.get("min_tab_grace_minutes", 2))) * 60
+    max_live = max(5, int(cfg.get("max_live_tabs", 15)))
+    max_ram_gb = max(2.5, float(cfg.get("max_comet_ram_gb", 6.5)))
     whitelist = {d.lower() for d in cfg.get("whitelist_domains", [])}
-    candidates = []
+
+    eligible: list[tuple[int, dict[str, Any]]] = []
     for t in tabs:
         if t["window_idx"] == 1 and t["active"] and cfg.get("keep_front_window_active_tab", True):
             continue
@@ -646,12 +683,65 @@ def run_reaper_tick() -> dict[str, Any]:
             continue
         if "127.0.0.1:4884" in t["url"] or "localhost:4884" in t["url"]:
             continue
-        key = f"{t['window_id']}:{t['raw_url']}"
+        key = f"{t['window_id']}:{t['url']}"
         age = now - act.get(key, now)
-        if age >= idle_sec:
-            candidates.append(t)
+        if t.get("suspended"):
+            # Tabs already parked by a legacy Tab Suspender extension are idle by definition;
+            # prioritize freezing them into Ghost-Tab OS before touching live background tabs.
+            age = max(age, grace_sec + 60)
+        eligible.append((age, t))
 
-    # Reap in reverse window/tab order so indices stay valid
+    # Sort oldest background tabs first
+    eligible.sort(key=lambda x: -x[0])
+
+    selected_ids: set[tuple[int, int]] = set()
+    candidates: list[dict[str, Any]] = []
+    reasons: list[str] = []
+
+    # Rule 1: Idle timeout
+    for age, t in eligible:
+        if age >= idle_sec:
+            selected_ids.add((t["window_idx"], t["tab_idx"]))
+            candidates.append(t)
+    if candidates:
+        reasons.append(f"idle>={idle_sec // 60}m")
+
+    # Rule 2: Hard Tab Cap (max_live_tabs)
+    remaining_eligible = [(age, t) for age, t in eligible if (t["window_idx"], t["tab_idx"]) not in selected_ids]
+    excess = len(remaining_eligible) - max_live
+    if excess > 0:
+        cap_added = 0
+        for age, t in remaining_eligible:
+            if cap_added >= excess:
+                break
+            if age >= grace_sec:
+                selected_ids.add((t["window_idx"], t["tab_idx"]))
+                candidates.append(t)
+                cap_added += 1
+        if cap_added:
+            reasons.append(f"tab_cap>{max_live}")
+
+    # Rule 3: RAM Pressure Brake (max_comet_ram_gb)
+    # Only top up when Rules 1+2 haven't already scheduled >= 8 closes in this tick,
+    # and always spare the 2 freshest non-idle eligible tabs so heavy extensions never wipe active work.
+    telemetry = get_comet_telemetry()
+    ram_gb = float(telemetry.get("rss_gb", 0.0))
+    if ram_gb > max_ram_gb and len(candidates) < 8:
+        still_left = [(age, t) for age, t in eligible if (t["window_idx"], t["tab_idx"]) not in selected_ids]
+        # eligible is sorted oldest-first; keep the last 2 (newest) eligible tabs untouched by RAM brake
+        ram_pool = still_left[:-2] if len(still_left) > 2 else []
+        ram_budget = max(0, 8 - len(candidates))
+        ram_added = 0
+        for age, t in ram_pool:
+            if ram_added >= ram_budget:
+                break
+            if age >= grace_sec:
+                selected_ids.add((t["window_idx"], t["tab_idx"]))
+                candidates.append(t)
+                ram_added += 1
+        if ram_added:
+            reasons.append(f"ram={ram_gb:.1f}GB>{max_ram_gb}GB")
+
     reaped = 0
     saved_ids: list[tuple[int, str]] = []
     if candidates:
@@ -674,13 +764,19 @@ def run_reaper_tick() -> dict[str, Any]:
 
         for t in sorted(candidates, key=lambda x: (-x["window_idx"], -x["tab_idx"])):
             try:
-                if _close_tab_matching(t["window_idx"], t["tab_idx"], t["raw_url"]):
+                if _close_tab_matching(t["window_idx"], t["tab_idx"], t["raw_url"], window_id=t["window_id"]):
                     reaped += 1
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[reaper] close error W{t['window_idx']}:T{t['tab_idx']}: {exc}", flush=True)
         queue_enrichment(saved_ids)
 
-    return {"reaped": reaped, "live_tabs": len(tabs) - reaped, "enabled": True}
+    return {
+        "reaped": reaped,
+        "live_tabs": len(tabs) - reaped,
+        "ram_gb": ram_gb,
+        "reasons": reasons,
+        "enabled": True,
+    }
 
 
 # --- Safe Comet 163MB Bookmarks Slimmer ---

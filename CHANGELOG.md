@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.2 (2026-12-04) — Smart 3-Rule Auto-Reaper & Reliability Fixes
+- **3-Regel Smart Auto-Reaper (`companion/comet_bridge.py`):** Friert jetzt nicht nur nach reinem Idle-Timeout ein, sondern kombiniert drei Schutzschichten:
+  1. **Idle-Limit** (Standard: `20 Min`, statt `45 Min`) für inaktive Hintergrund-Tabs.
+  2. **Hartes Tab-Cap (`max_live_tabs`, Standard: `15`)** — friert älteste Hintergrund-Tabs (nach kurzer Schonfrist `min_tab_grace_minutes: 2`) automatisch ein, sobald zu viele Tabs offen sind.
+  3. **RAM-Notbremse (`max_comet_ram_gb`, Standard: `6.5 GB`)** — greift sofort ein, wenn schwere Media-/Video-Tabs den Browser-RAM hochtreiben (schont dabei immer den aktiven Tab im Vordergrundfenster, Whitelist-Domains sowie die 2 frischesten Arbeits-Tabs).
+- **Kompatibilität mit Legacy Tab-Suspendern:** Aktivitäts-Timestamps nutzen jetzt die ausgepackte kanonische URL (so dass externe `suspend.html`-Wrapper den Idle-Timer nicht mehr auf `0` zurücksetzen); bereits extern geparkte Tabs werden vorrangig in Ghost-Tab OS eingefroren und geschlossen.
+- **Zuverlässigkeits-Fixes im AppleScript-Closer:** Trailing-Newline-Fix am letzten Tab in `list_live_tabs()`, stabile Fenster-Zuordnung über `window_id` sowie korrekte Rückwärts-Index-Iteration statt `reverse of (tabs of w)`.
+- **UI & CLI:** Neue Einstellungsfelder für Tab-Cap und RAM-Notbremse + Sofort-Auslöser (`POST /api/reaper/tick`, Button *„⚡ Jetzt optimieren“*, `tabos reaper on --minutes --max-tabs --max-ram`).
+
 ## v1.2.1 (2026-12-04) — Real Headless Webpage Screenshot Engine
 - **Echte Seiten-Vorschaubilder im Companion (`companion/thumbnails.py`):** Automatische Erkennung lokaler Chromium-Browser (Chrome / Brave / Edge / Chromium auf macOS, Windows & Linux) zum Rendern echter `480×270`-Screenshots des tatsächlichen Seiteninhalts beim Einfrieren & Nachladen.
 - **Blank-/Bot-Block-Qualitäts-Gate:** Erkennt und verwirft automatisch leere weiße Fehler-/Block-Seiten (Standardabweichung & Mindestgröße) mit sauberem Fallback auf `og:image` oder Excerpt-Karte.

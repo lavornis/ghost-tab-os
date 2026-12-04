@@ -1159,8 +1159,18 @@
             </button>
           </div>
           <div>
-            <label>Idle-Limit in Minuten (Standard: 45)</label>
-            <input id="cfgIdle" type="number" min="5" max="1440" value="${cfg.idle_minutes}" />
+            <label>Idle-Limit in Minuten (Standard: 20)</label>
+            <input id="cfgIdle" type="number" min="3" max="1440" value="${cfg.idle_minutes}" />
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+            <div>
+              <label>Max. offene Tabs (Tab-Cap, Standard: 15)</label>
+              <input id="cfgMaxTabs" type="number" min="5" max="100" value="${cfg.max_live_tabs || 15}" />
+            </div>
+            <div>
+              <label>RAM-Notbremse in GB (Standard: 6.5)</label>
+              <input id="cfgMaxRam" type="number" step="0.5" min="2.5" max="32" value="${cfg.max_comet_ram_gb || 6.5}" />
+            </div>
           </div>
           <div>
             <label>Whitelist-Domains (bleiben in Comet immer offen, eine pro Zeile)</label>
@@ -1168,6 +1178,7 @@
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap">
             <button class="primary" onclick="saveSettings()">💾 Speichern</button>
+            <button onclick="runReaperNow()">⚡ Jetzt optimieren</button>
             <button onclick="backfillThumbs()">🖼️ Fehlende Vorschaubilder laden</button>
           </div>
         </div>
@@ -1221,10 +1232,19 @@
       refreshAll();
     }
     async function saveSettings() {
-      const idle = parseInt(document.getElementById('cfgIdle').value, 10) || 45;
+      const idle = parseInt(document.getElementById('cfgIdle').value, 10) || 20;
+      const maxTabs = parseInt(document.getElementById('cfgMaxTabs').value, 10) || 15;
+      const maxRam = parseFloat(document.getElementById('cfgMaxRam').value) || 6.5;
       const wl = document.getElementById('cfgWl').value.split('\n').map(s => s.trim()).filter(Boolean);
-      await api('/api/config', { idle_minutes: idle, whitelist_domains: wl });
+      await api('/api/config', { idle_minutes: idle, max_live_tabs: maxTabs, max_comet_ram_gb: maxRam, whitelist_domains: wl });
       toast('💾 Einstellungen gespeichert');
+      refreshAll();
+    }
+    async function runReaperNow() {
+      toast('⚡ Auto-Reaper läuft…');
+      const res = await api('/api/reaper/tick', {});
+      const why = (res.reasons && res.reasons.length) ? ` (${res.reasons.join(', ')})` : '';
+      toast(`⚡ ${res.reaped || 0} Tabs eingefroren${why} · noch ${res.live_tabs ?? '?'} aktiv`);
       refreshAll();
     }
     async function backfillThumbs() {

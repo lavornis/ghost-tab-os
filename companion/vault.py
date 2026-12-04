@@ -25,8 +25,10 @@ BACKUP_DIR = DATA_DIR / "backups"
 DEFAULT_CONFIG: dict[str, Any] = {
     "port": 4884,
     "auto_reaper_enabled": False,
-    "idle_minutes": 45,
-    "max_live_tabs": 20,
+    "idle_minutes": 20,
+    "max_live_tabs": 15,
+    "max_comet_ram_gb": 6.5,
+    "min_tab_grace_minutes": 2,
     "keep_front_window_active_tab": True,
     "enrich_on_freeze": True,
     "whitelist_domains": [
