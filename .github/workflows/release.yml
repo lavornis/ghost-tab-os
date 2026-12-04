@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   verify-and-package-extension:
@@ -88,6 +90,10 @@ jobs:
           cd release-assets
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      - name: Generate SLSA Build Provenance Attestations (free supply-chain verification)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-assets/*
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:

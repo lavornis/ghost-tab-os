@@ -160,8 +160,13 @@ def serve_stdio() -> None:
                 _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}})
                 continue
             _write_msg({"jsonrpc": "2.0", "id": req_id, "result": result})
+        except BrokenPipeError:
+            return
         except Exception as exc:
-            _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(exc)}})
+            try:
+                _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(exc)}})
+            except BrokenPipeError:
+                return
 
 
 if __name__ == "__main__":

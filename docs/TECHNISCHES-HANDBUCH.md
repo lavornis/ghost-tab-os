@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.1.0` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.2.0` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -183,13 +183,26 @@ Implementiert in [companion/native_host.py](../companion/native_host.py) nach Ch
 
 ---
 
-## 5. Sicherheits- & Datenschutzmodell
+## 5. Sicherheits- & Datenschutzmodell (Hardened v1.2+)
 
 - **100 % Local-First:** Keine Telemetrie, kein Cloud-Konto, keine externen API-Keys erforderlich.
-- **Loopback-Only Binding:** Der HTTP-Server bindet ausschließlich auf `127.0.0.1` (nicht `0.0.0.0`) und prüft `Origin` gegen lokale/Extension-Präfixe.
+- **Loopback-Only + Anti-DNS-Rebinding + Anti-CSRF (`companion/server.py`):**
+  - Bindet ausschließlich auf `127.0.0.1` (nie `0.0.0.0`).
+  - **Host-Header-Whitelist:** Lehnt jede Anfrage mit anderem `Host` als `127.0.0.1`, `localhost` oder `[::1]` mit `403 Forbidden` ab (schützt gegen DNS-Rebinding).
+  - **Strikter POST-CSRF-Schutz:** Alle `POST`-Endpunkte erzwingen `Content-Type: application/json` (triggert Browser-Preflight), prüfen `Origin` gegen `chrome-extension://` / `moz-extension://` / `127.0.0.1` / `localhost` und blockieren `Sec-Fetch-Site: cross-site` von regulären Websites.
+  - **URL-Scheme-Filter:** `/api/open-url` und `thaw_item` akzeptieren ausschließlich `http://` und `https://` (blockiert `file://`, `javascript:`, `smb://`).
+- **AppleScript-Injection-Schutz (`companion/comet_bridge.py`):** Sämtliche dynamischen URLs werden strikt über `osascript -e 'on run argv' -- <url>` als Prozess-Argumente statt per String-Interpolation übergeben.
+- **Dateisystem-Isolation (`companion/vault.py`):** Auf POSIX-Systemen werden `~/.tab-os/` und `backups/` mit `0700` und `vault.db` mit `0600` (owner-only) geschützt.
+- **Obsidian-Privacy-Schutz (`companion/obsidian_sync.py`):**
+  - Alle erzeugten Digests enthalten `private: true`, `publish: false`, `dg-publish: false` im YAML-Frontmatter sowie eine schützende `.gitignore` im Ordner `Ghost-Tabs/` (verhindert versehentliche Veröffentlichung bei geteilten/Git-gesyncten Vaults).
+  - Automatische **URL-Secret-Redaction** für sensible Query-Parameter (`token`, `key`, `auth`, `sig`, `code`, `session`, `jwt`, `password` → `REDACTED`).
+  - Konfigurierbare Ausschlussliste `obsidian_exclude_domains` in `~/.tab-os/config.json` + Path-Traversal-Prüfung auf `subfolder`.
 - **Strict MV3 CSP:** Zero Inline-Scripts, zero `eval()`, zero Remote-Code-Execution — vollständig konform mit den Chrome-Web-Store-Richtlinien.
-- **Sichere Migrationen:** Sowohl der Smart-Hybrid Bookmark-Slimmer als auch der Favicon-Rebuilder erstellen vor jeder Modifikation an Chromium-Profil-Dateien vollständige Backups unter `~/.tab-os/backups/`.
-- **Integritätsgeprüfte Auto-Updates:** `installer.py` verifiziert heruntergeladene Release-Binaries gegen `SHA256SUMS.txt` aus dem GitHub Release vor dem atomaren Ersetzen.
+- **Supply-Chain- & Binary-Integrität (Unsigned Binaries & Attestation):**
+  - Da Open-Source-Releases zunächst ohne kommerzielles EV-Code-Signing-Zertifikat ausgeliefert werden (SmartScreen / Gatekeeper), generiert die Release-Pipeline neben `SHA256SUMS.txt` kryptografische **SLSA Build Provenance Attestations** (`actions/attest-build-provenance@v2`).
+  - Verifikation jeder Binary durch Endnutzer: `gh attestation verify <binary> --owner lavornis`.
+  - Alternativ kann der Companion auf restriktiven Enterprise-Rechnern direkt aus dem lesbaren Python-Quellcode gestartet werden (`python3 companion/cli.py serve`).
+  - `installer.py` prüft beim Self-Update heruntergeladene Binaries vor dem atomaren Ersetzen gegen `SHA256SUMS.txt`.
 
 ---
 

@@ -1,17 +1,55 @@
 #!/usr/bin/env python3
 """
 Ghost-Tab OS — Cross-Platform Obsidian Vault Sync (macOS, Windows, Linux)
-Writes structured Markdown notes & weekly Tab Digests directly into the user's Obsidian vault.
+Privacy-Hardened:
+  - Marks all generated digests with `publish: false` & `private: true` in YAML frontmatter
+    so Obsidian Publish / Quartz / Digital Garden never accidentally expose personal tabs.
+  - Redacts sensitive query parameters (`token`, `key`, `auth`, `code`, `sig`, `session`, `password`, etc.).
+  - Supports configurable `obsidian_exclude_domains` in ~/.tab-os/config.json.
+  - Creates a protective `.gitignore` inside the Ghost-Tabs folder if not present.
+  - Enforces path-traversal protection on `subfolder`.
 """
 
 from __future__ import annotations
 
 import os
+import re
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from vault import get_conn, load_config, save_config
+
+SENSITIVE_QUERY_KEYS = re.compile(
+    r"(token|secret|key|auth|pass|pwd|sig|signature|session|sid|code|jwt|bearer|access_token|id_token|api_key|apikey|cookie)",
+    re.I,
+)
+
+
+def sanitize_url_for_markdown(url: str) -> str:
+    """Strips sensitive query parameters (auth tokens, API keys, session IDs) before writing to Markdown."""
+    if not url:
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        if not parsed.query:
+            return url
+        pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        cleaned = []
+        changed = False
+        for k, v in pairs:
+            if SENSITIVE_QUERY_KEYS.search(k):
+                cleaned.append((k, "REDACTED"))
+                changed = True
+            else:
+                cleaned.append((k, v))
+        if not changed:
+            return url
+        new_q = urllib.parse.urlencode(cleaned)
+        return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, new_q, ""))
+    except Exception:
+        return url
 
 
 def detect_default_obsidian_vault() -> str:
@@ -46,25 +84,44 @@ def get_obsidian_vault_path() -> Path | None:
     return p if p.exists() else None
 
 
+def _domain_excluded(domain: str, excludes: list[str]) -> bool:
+    d = (domain or "").lower()
+    if not d:
+        return False
+    return any(d == ex or d.endswith("." + ex) for ex in excludes)
+
+
 def sync_ghost_tabs_to_obsidian(
     vault_dir: Path | None = None,
     subfolder: str = "Ghost-Tabs",
     days: int = 14,
 ) -> dict[str, Any]:
     """
-    Exports recent Ghost-Tabs grouped by workspace/topic into clean Obsidian Markdown
-    (with YAML frontmatter, tags, links, excerpts, and notes).
+    Exports recent Ghost-Tabs grouped by workspace/topic into privacy-hardened Obsidian Markdown.
     """
-    target_vault = vault_dir or get_obsidian_vault_path()
+    target_vault = (vault_dir or get_obsidian_vault_path())
     if not target_vault:
         return {"ok": False, "error": "Kein Obsidian-Vault konfiguriert (Settings -> obsidian_vault)"}
 
-    out_dir = target_vault / subfolder
+    resolved_vault = target_vault.resolve()
+    safe_sub = subfolder.strip().strip("/\\") or "Ghost-Tabs"
+    out_dir = (resolved_vault / safe_sub).resolve()
+    if resolved_vault not in out_dir.parents and out_dir != resolved_vault:
+        return {"ok": False, "error": "Ungültiger Subfolder-Pfad (Path Traversal blockiert)"}
+
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Protective .gitignore inside Ghost-Tabs/ prevents accidental git push of private browsing history
+    gi = out_dir / ".gitignore"
+    if not gi.exists():
+        gi.write_text("# Keep private tab digests out of shared/public git vaults by default\n*.md\n!.gitignore\n", encoding="utf-8")
+
+    cfg = load_config()
+    exclude_domains = [d.strip().lower() for d in (cfg.get("obsidian_exclude_domains") or []) if d.strip()]
 
     conn = get_conn()
     cutoff = int(datetime.now().timestamp()) - (days * 86400)
-    rows = conn.execute(
+    raw_rows = conn.execute(
         """
         SELECT id, title, url, domain, folder, tags, excerpt, notes, frozen_at, pinned
         FROM items
@@ -75,6 +132,14 @@ def sync_ghost_tabs_to_obsidian(
         (cutoff,),
     ).fetchall()
     conn.close()
+
+    rows = []
+    skipped_private = 0
+    for r in raw_rows:
+        if _domain_excluded(r["domain"], exclude_domains):
+            skipped_private += 1
+            continue
+        rows.append(r)
 
     today_str = datetime.now().strftime("%Y-%m-%d")
     digest_path = out_dir / f"Tab-Digest-{today_str}.md"
@@ -90,12 +155,15 @@ def sync_ghost_tabs_to_obsidian(
         f"title: Ghost-Tab Digest ({today_str})",
         f"date: {today_str}",
         f"tabs_count: {len(rows)}",
-        "tags: [ghost-tab-os, tab-digest, reading-list]",
+        "private: true",
+        "publish: false",
+        "dg-publish: false",
+        "tags: [ghost-tab-os, tab-digest, private]",
         "---",
         "",
         f"# Ghost-Tab Digest — {today_str}",
         "",
-        f"> Synchronisiert aus **Ghost-Tab OS** ({len(rows)} aktive/eingefrorene Tabs der letzten {days} Tage · 0 MB Browser-RAM).",
+        f"> **Privat (`publish: false`)** — Synchronisiert aus **Ghost-Tab OS** ({len(rows)} Tabs der letzten {days} Tage · URL-Tokens automatisch bereinigt).",
         "",
     ]
 
@@ -104,9 +172,10 @@ def sync_ghost_tabs_to_obsidian(
         lines.append("")
         for it in items:
             safe_title = (it["title"] or it["url"]).replace("[", "(").replace("]", ")").replace("\n", " ").strip()
+            safe_url = sanitize_url_for_markdown(it["url"])
             pin = "📌 " if it["pinned"] else ""
             tag_str = " ".join(f"#{t}" for t in (it["tags"] or "").split() if t)
-            lines.append(f"- {pin}[{safe_title}]({it['url']}) `{it['domain']}` {tag_str}".rstrip())
+            lines.append(f"- {pin}[{safe_title}]({safe_url}) `{it['domain']}` {tag_str}".rstrip())
             if it["notes"]:
                 lines.append(f"  - **Notiz:** {it['notes'].strip()}")
             elif it["excerpt"]:
@@ -116,12 +185,14 @@ def sync_ghost_tabs_to_obsidian(
 
     digest_path.write_text("\n".join(lines), encoding="utf-8")
 
-    # Maintain rolling index note in Obsidian
     digests = sorted(out_dir.glob("Tab-Digest-*.md"), reverse=True)[:30]
     idx_lines = [
         "---",
         "title: Ghost-Tab OS Index",
-        "tags: [ghost-tab-os, moc]",
+        "private: true",
+        "publish: false",
+        "dg-publish: false",
+        "tags: [ghost-tab-os, moc, private]",
         "---",
         "",
         "# ⚡ Ghost-Tab OS — Obsidian Index",
@@ -138,9 +209,10 @@ def sync_ghost_tabs_to_obsidian(
 
     return {
         "ok": True,
-        "vault": str(target_vault),
+        "vault": str(resolved_vault),
         "file": str(digest_path),
         "tabs_exported": len(rows),
+        "skipped_excluded_domains": skipped_private,
         "groups": len(by_group),
     }
 

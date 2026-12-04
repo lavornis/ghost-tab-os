@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Die Anleitung für Dummies 👻⚡
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.1.0` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.2.0` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 > **Für wen ist diese Anleitung?**  
@@ -40,7 +40,7 @@ Nur nötig, wenn du zusätzlich willst:
 
 ### Aktuelle Downloads
 <!-- AUTO:DOWNLOAD_LINKS:START -->
-- **Chrome / Comet / Brave / Edge Extension:** [`ghost-tab-os-extension-v1.1.0.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
+- **Chrome / Comet / Brave / Edge Extension:** [`ghost-tab-os-extension-v1.2.0.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
 - **macOS Companion (Apple Silicon & Intel):** [`ghost-tab-companion-macos-arm64`](https://github.com/lavornis/ghost-tab-os/releases/latest) / `macos-x64`
 - **Windows Companion (64-bit):** [`ghost-tab-companion-windows-x64.exe`](https://github.com/lavornis/ghost-tab-os/releases/latest)
 - **Linux Companion (64-bit / ARM64):** [`ghost-tab-companion-linux-x64`](https://github.com/lavornis/ghost-tab-os/releases/latest)
@@ -60,22 +60,25 @@ Nur nötig, wenn du zusätzlich willst:
 ### B) Optional: Den Companion installieren (für Obsidian, Launcher, 200k Bookmarks & KI)
 
 #### Auf dem Mac (macOS)
-1. Lade `ghost-tab-companion-macos-arm64` *(Apple Silicon M1–M5)* oder `macos-x64` *(Intel)* herunter.
-2. Terminal öffnen und einmalig starten:
+1. Lade `ghost-tab-companion-macos-arm64` *(Apple Silicon M1–M5)* herunter.
+2. Terminal öffnen, Quarantäne-Flag entfernen *(weil Open-Source-Binaries ohne teures Apple-Developer-Abo beim ersten Start eine Gatekeeper-Warnung zeigen)* und einmalig installieren:
    ```bash
    chmod +x ~/Downloads/ghost-tab-companion-macos-arm64
+   xattr -dr com.apple.quarantine ~/Downloads/ghost-tab-companion-macos-arm64
    ~/Downloads/ghost-tab-companion-macos-arm64 install-companion
    ```
 3. **Raycast-Nutzer:** In Raycast unter *Settings → Script Commands → `+`* den Ordner `launchers/macos-raycast` hinzufügen — fertig!
 
 #### Auf Windows (10 / 11)
 1. Lade `ghost-tab-companion-windows-x64.exe` herunter (z. B. nach `C:\Tools\ghost-tab\`).
-2. Eingabeaufforderung / PowerShell öffnen und einmalig ausführen:
+2. **Hinweis zu Windows SmartScreen:** Da dies ein kostenloses Open-Source-Projekt ohne gekauftes EV-Code-Signing-Zertifikat ist, zeigt Windows beim allerersten Start den blauen Warnhinweis *„Der Computer wurde durch Windows geschützt“*.  
+   → Klicke dort auf **„Weitere Informationen“** → **„Trotzdem ausführen“**. *(Falls du 100 % sicher sein willst, kannst du vorher unten die `SHA256SUMS.txt`-Prüfsumme vergleichen oder den Companion direkt als lesbaren Python-Quellcode starten: `python companion/cli.py serve`.)*
+3. PowerShell öffnen und einmalig ausführen:
    ```powershell
    .\ghost-tab-companion-windows-x64.exe install-companion
    ```
-3. Der Companion startet ab sofort automatisch mit Windows, und deine Browser-Erweiterung zeigt unten links automatisch **`🟢 Companion verbunden`** an!
-4. Für schnelle Suche aus PowerShell / Flow Launcher liegt `launchers/windows/ghost-tab-search.ps1` bereit.
+4. Der Companion startet ab sofort automatisch mit Windows, und deine Browser-Erweiterung zeigt unten links automatisch **`🟢 Companion verbunden`** an!
+5. Für schnelle Suche aus PowerShell / Flow Launcher liegt `launchers/windows/ghost-tab-search.ps1` bereit.
 
 #### Auf Linux (Ubuntu, Fedora, Arch, Mint …)
 1. Lade `ghost-tab-companion-linux-x64` herunter:
@@ -127,6 +130,10 @@ Nur nötig, wenn du zusätzlich willst:
   **Nein!** Jeder Tab wird erst sicher in deiner lokalen Datenbank gespeichert und **erst danach** im Browser geschlossen. Zusätzlich macht die Erweiterung alle 10 Minuten automatisch eine Absturz-Sicherung (*🛡 Crash-Recovery*).
 - **Werden meine besuchten Seiten in irgendeine Cloud hochgeladen?**  
   **Nein, niemals!** 100 % deiner Tabs, Screenshots, Notizen und Lesezeichen bleiben ausschließlich lokal auf deiner eigenen Festplatte. Kein Konto, kein Abo, kein Tracking.
+- **Was ist, wenn ich meinen Obsidian-Vault mit anderen teile oder auf GitHub sichere?**  
+  **Schutz eingebaut:** Jeder erzeugte Obsidian-Tab-Digest bekommt automatisch `private: true`, `publish: false` und `dg-publish: false` im Kopfbereich (damit Obsidian Publish / Digital Garden ihn nicht veröffentlicht), eine eigene `.gitignore` im Ordner `Ghost-Tabs/` verhindert versehentliches Git-Teilen, und geheime URL-Parameter (`?token=...`, `?key=...`, `?auth=...`) werden automatisch durch `REDACTED` ersetzt. Außerdem kannst du in `~/.tab-os/config.json` unter `obsidian_exclude_domains` beliebige sensible Domains komplett vom Export ausschließen!
+- **Kann ich prüfen, ob eine heruntergeladene Datei echt & unverändert ist?**  
+  Ja! Jedes Release enthält eine `SHA256SUMS.txt` sowie eine kryptografische GitHub-Build-Attestation (`gh attestation verify <datei> --owner lavornis`).
 - **Was passiert mit laufender Musik / YouTube / angepinnten Chats?**  
   In den Einstellungen sind „Angepinnte Tabs schützen“ und „Tabs mit Audio/Video schützen“ standardmäßig aktiviert — außerdem kannst du jede beliebige Website (z. B. Gmail, WhatsApp Web) auf die **Whitelist** setzen.
 - **Es ist mir zu dunkel / zu hell!**  

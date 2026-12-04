@@ -40,9 +40,13 @@ _enrich_started = False
 _enrich_lock = threading.Lock()
 
 
-def _run_osascript(script: str, timeout: float = 8.0) -> str:
+def _run_osascript(script: str, args: list[str] | None = None, timeout: float = 8.0) -> str:
+    cmd = ["osascript", "-e", script]
+    if args:
+        cmd.append("--")
+        cmd.extend(args)
     proc = subprocess.run(
-        ["osascript", "-e", script],
+        cmd,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -196,30 +200,37 @@ def focus_live_tab(window_idx: int, tab_idx: int) -> bool:
 
 
 def open_url_in_comet(url: str, new_window: bool = False) -> bool:
-    safe_url = url.replace("\\", "\\\\").replace('"', '\\"')
+    if not url or not url.startswith(("http://", "https://")):
+        raise ValueError("Only http:// and https:// URLs are allowed")
     if new_window:
-        script = f'''
-        tell application "Comet"
-            activate
-            set w to make new window
-            set URL of active tab of w to "{safe_url}"
-        end tell
+        script = '''
+        on run argv
+            set targetUrl to item 1 of argv
+            tell application "Comet"
+                activate
+                set w to make new window
+                set URL of active tab of w to targetUrl
+            end tell
+        end run
         '''
     else:
-        script = f'''
-        tell application "Comet"
-            activate
-            if (count of windows) = 0 then
-                set w to make new window
-                set URL of active tab of w to "{safe_url}"
-            else
-                tell window 1
-                    make new tab with properties {{URL:"{safe_url}"}}
-                end tell
-            end if
-        end tell
+        script = '''
+        on run argv
+            set targetUrl to item 1 of argv
+            tell application "Comet"
+                activate
+                if (count of windows) = 0 then
+                    set w to make new window
+                    set URL of active tab of w to targetUrl
+                else
+                    tell window 1
+                        make new tab with properties {URL:targetUrl}
+                    end tell
+                end if
+            end tell
+        end run
         '''
-    _run_osascript(script, timeout=6.0)
+    _run_osascript(script, args=[url], timeout=6.0)
     return True
 
 
@@ -227,42 +238,54 @@ def open_urls_in_new_window(urls: list[str]) -> int:
     clean_urls = [u for u in urls if u.startswith(("http://", "https://"))][:60]
     if not clean_urls:
         return 0
-    lines = ['tell application "Comet"', "activate", "set w to make new window"]
-    for idx, u in enumerate(clean_urls):
-        su = u.replace("\\", "\\\\").replace('"', '\\"')
-        if idx == 0:
-            lines.append(f'set URL of active tab of w to "{su}"')
-        else:
-            lines.append(f'tell w to make new tab with properties {{URL:"{su}"}}')
-    lines.append("end tell")
-    _run_osascript("\n".join(lines), timeout=12.0)
+    script = '''
+    on run argv
+        tell application "Comet"
+            activate
+            set w to make new window
+            repeat with i from 1 to count of argv
+                set u to item i of argv
+                if i = 1 then
+                    set URL of active tab of w to u
+                else
+                    tell w to make new tab with properties {URL:u}
+                end if
+            end repeat
+        end tell
+    end run
+    '''
+    _run_osascript(script, args=clean_urls, timeout=12.0)
     return len(clean_urls)
 
 
 def _close_tab_matching(window_idx: int, tab_idx: int, expected_url: str) -> bool:
-    safe_url = expected_url.replace("\\", "\\\\").replace('"', '\\"')
-    script = f'''
-    tell application "Comet"
-        if (count of windows) >= {int(window_idx)} then
-            set w to window {int(window_idx)}
-            if (count of tabs of w) >= {int(tab_idx)} then
-                set t to tab {int(tab_idx)} of w
-                if (URL of t) is equal to "{safe_url}" then
-                    close t
-                    return "closed"
+    script = '''
+    on run argv
+        set wIdx to (item 1 of argv) as integer
+        set tIdx to (item 2 of argv) as integer
+        set expUrl to item 3 of argv
+        tell application "Comet"
+            if (count of windows) >= wIdx then
+                set w to window wIdx
+                if (count of tabs of w) >= tIdx then
+                    set t to tab tIdx of w
+                    if (URL of t) is equal to expUrl then
+                        close t
+                        return "closed"
+                    end if
                 end if
+                repeat with t in (reverse of (tabs of w))
+                    if (URL of t) is equal to expUrl then
+                        close t
+                        return "closed"
+                    end if
+                end repeat
             end if
-            repeat with t in (reverse of (tabs of w))
-                if (URL of t) is equal to "{safe_url}" then
-                    close t
-                    return "closed"
-                end if
-            end repeat
-        end if
-        return "not_found"
-    end tell
+            return "not_found"
+        end tell
+    end run
     '''
-    res = _run_osascript(script, timeout=6.0).strip()
+    res = _run_osascript(script, args=[str(int(window_idx)), str(int(tab_idx)), expected_url], timeout=6.0).strip()
     return res == "closed"
 
 

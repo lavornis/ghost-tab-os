@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.2.0 (2026-12-04) — Security & Supply-Chain Hardening
+- **Localhost Server Hardening (`server.py`):** Strikte `Host`-Header-Whitelist (Anti-DNS-Rebinding), Anti-CSRF-Schutz auf allen `POST`-Endpunkten (`application/json` + `Origin` + `Sec-Fetch-Site`), strikter `http/https`-URL-Scheme-Filter.
+- **AppleScript Injection-Schutz (`comet_bridge.py`):** URLs werden nur noch über `osascript ... on run argv -- <url>` übergeben statt per String-Interpolation.
+- **Obsidian Privacy-Schutz (`obsidian_sync.py`):** Automatische YAML-Flags (`private: true`, `publish: false`, `dg-publish: false`), schützende `.gitignore` im `Ghost-Tabs/`-Ordner, automatische URL-Query-Secret-Redaction (`token`/`key`/`auth`/`sig`/`code`/`session` → `REDACTED`), konfigurierbare `obsidian_exclude_domains` & Path-Traversal-Prüfung.
+- **POSIX Permissions & MCP Stability:** `~/.tab-os/` (`0700`) und `vault.db` (`0600`) owner-only; sauberes `BrokenPipeError`-Handling im MCP-Server.
+- **SLSA Build Provenance & SmartScreen/Gatekeeper-Doku:** Kostenlose kryptografische GitHub Build Provenance Attestations (`actions/attest-build-provenance@v2`) für alle Release-Assets sowie klare Windows-SmartScreen-, macOS-Gatekeeper- und `gh attestation verify`-Anleitung in beiden Handbüchern.
+
 ## v1.1.0 (2026-12-04)
 - **Unified Monorepo:** Chrome Extension (MV3) + Cross-Platform Companion + Multi-OS Launcher + Auto-Synced Docs vereint.
 - **Bidirektionale Extension ↔ Companion Bridge:** Echte WebP-Screenshots & eingefrorene Tabs werden automatisch in die lokale SQLite-FTS5-Datenbank gesynct; Companion-Bookmarks (179k+) sind direkt in der Extension durchsuchbar.

@@ -53,6 +53,29 @@ class TabOSHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return  # silent unless error
 
+    def _validate_host(self) -> bool:
+        """Prevents DNS-rebinding attacks against 127.0.0.1."""
+        host = (self.headers.get("Host") or "").strip().lower()
+        if not host:
+            return True
+        host_no_port = host.split(":", 1)[0]
+        return host_no_port in ("127.0.0.1", "localhost", "[::1]")
+
+    def _validate_post_csrf(self) -> tuple[bool, str]:
+        """Blocks cross-site CSRF POSTs (e.g. text/plain form submits from arbitrary websites)."""
+        if not self._validate_host():
+            return False, "Forbidden Host header"
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin and not origin.startswith(("chrome-extension://", "moz-extension://", "http://127.0.0.1", "http://localhost")):
+            return False, "Forbidden Origin"
+        sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sfs == "cross-site" and not origin.startswith(("chrome-extension://", "moz-extension://")):
+            return False, "Forbidden cross-site request"
+        ctype = (self.headers.get("Content-Type") or "").strip().lower()
+        if ctype and not ctype.startswith("application/json"):
+            return False, "Content-Type must be application/json"
+        return True, ""
+
     def _cors_origin(self) -> str:
         origin = self.headers.get("Origin") or ""
         if origin.startswith(("chrome-extension://", "moz-extension://", "http://127.0.0.1", "http://localhost")):
@@ -92,6 +115,9 @@ class TabOSHandler(BaseHTTPRequestHandler):
             return {}
 
     def do_GET(self) -> None:
+        if not self._validate_host():
+            self._send_json({"ok": False, "error": "Forbidden Host"}, status=403)
+            return
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
@@ -264,6 +290,10 @@ class TabOSHandler(BaseHTTPRequestHandler):
         self._send_json({"error": "not found"}, status=404)
 
     def do_POST(self) -> None:
+        ok_csrf, csrf_err = self._validate_post_csrf()
+        if not ok_csrf:
+            self._send_json({"ok": False, "error": csrf_err}, status=403)
+            return
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         body = self._read_json()
@@ -280,7 +310,11 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/open-url":
-                ok = cb.open_url_in_comet(str(body["url"]), new_window=bool(body.get("new_window", False)))
+                target_url = str(body.get("url") or "").strip()
+                if not target_url.startswith(("http://", "https://")):
+                    self._send_json({"ok": False, "error": "Only http:// and https:// URLs are allowed"}, status=400)
+                    return
+                ok = cb.open_url_in_comet(target_url, new_window=bool(body.get("new_window", False)))
                 self._send_json({"ok": ok})
                 return
 

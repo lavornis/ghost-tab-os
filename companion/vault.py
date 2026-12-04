@@ -56,6 +56,14 @@ DOMAIN_TAG_RULES: list[tuple[str, str]] = [
 def ensure_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        try:
+            os.chmod(DATA_DIR, 0o700)
+            os.chmod(BACKUP_DIR, 0o700)
+            if DB_PATH.exists():
+                os.chmod(DB_PATH, 0o600)
+        except OSError:
+            pass
 
 
 def load_config() -> dict[str, Any]:
