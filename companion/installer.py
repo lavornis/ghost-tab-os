@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""
+Ghost-Tab OS — Cross-Platform Installer, Native Messaging Registrar & GitHub Auto-Updater
+Supports macOS (LaunchAgent), Windows (Registry Run + HKCU NativeMessagingHosts), and Linux (systemd --user).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform
+import shutil
+import stat
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+DATA_DIR = Path.home() / ".tab-os"
+DEFAULT_GITHUB_REPO = "lavornis/ghost-tab-os"
+NATIVE_HOST_NAME = "com.ghosttab.companion"
+
+
+def current_version() -> str:
+    for p in (HERE.parent / "VERSION", HERE / "VERSION"):
+        if p.exists():
+            return p.read_text(encoding="utf-8").strip()
+    return "1.1.0"
+
+
+def _parse_semver(v: str) -> tuple[int, ...]:
+    nums = []
+    for part in v.lstrip("v").split("."):
+        try:
+            nums.append(int("".join(ch for ch in part if ch.isdigit()) or "0"))
+        except ValueError:
+            nums.append(0)
+    return tuple(nums)
+
+
+def check_github_update(repo: str = DEFAULT_GITHUB_REPO, timeout: float = 4.0) -> dict[str, Any]:
+    """Queries GitHub Releases API for the latest Ghost-Tab OS release."""
+    cur = current_version()
+    url = f"https://api.github.com/repos/{repo}/releases/latest"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": f"Ghost-Tab-OS/{cur}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        latest = str(data.get("tag_name") or "").lstrip("v")
+        has_update = bool(latest) and _parse_semver(latest) > _parse_semver(cur)
+        assets = [
+            {"name": a.get("name"), "url": a.get("browser_download_url"), "size": a.get("size")}
+            for a in (data.get("assets") or [])
+        ]
+        return {
+            "ok": True,
+            "repo": repo,
+            "current": cur,
+            "latest": latest or cur,
+            "update_available": has_update,
+            "release_url": data.get("html_url") or f"https://github.com/{repo}/releases",
+            "notes": (data.get("body") or "")[:600],
+            "assets": assets,
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "repo": repo,
+            "current": cur,
+            "latest": cur,
+            "update_available": False,
+            "error": str(exc),
+        }
+
+
+def _platform_asset_keyword() -> str:
+    sys_name = platform.system().lower()
+    mach = platform.machine().lower()
+    if sys_name == "darwin":
+        return "macos-arm64" if "arm" in mach or "aarch64" in mach else "macos-x64"
+    if sys_name == "windows":
+        return "windows-x64.exe"
+    return "linux-arm64" if "aarch64" in mach or "arm" in mach else "linux-x64"
+
+
+def self_update_from_github(repo: str = DEFAULT_GITHUB_REPO) -> dict[str, Any]:
+    """
+    Auto-updater:
+    - If running inside a Git checkout: runs `git pull --ff-only` and re-deploys `~/.tab-os/app/`.
+    - If running as a standalone frozen binary: downloads latest OS binary from GitHub Releases,
+      verifies SHA256 against SHA256SUMS.txt, and replaces the binary atomically.
+    """
+    info = check_github_update(repo=repo, timeout=8.0)
+
+    # Case 1: Frozen standalone binary (PyInstaller)
+    if getattr(sys, "frozen", False):
+        if not info.get("update_available"):
+            return {"ok": True, "updated": False, "message": f"Bereits aktuell (v{info['current']})"}
+        kw = _platform_asset_keyword()
+        asset = next((a for a in info.get("assets", []) if kw in (a.get("name") or "")), None)
+        if not asset:
+            return {"ok": False, "error": f"Kein Binary-Asset für {kw} im Release gefunden"}
+        sums_asset = next((a for a in info.get("assets", []) if "SHA256SUMS" in (a.get("name") or "")), None)
+
+        target_bin = Path(sys.executable)
+        tmp_bin = target_bin.with_suffix(".new")
+        urllib.request.urlretrieve(asset["url"], tmp_bin)
+
+        if sums_asset:
+            sums_txt = urllib.request.urlopen(sums_asset["url"], timeout=8).read().decode("utf-8", errors="ignore")
+            actual = hashlib.sha256(tmp_bin.read_bytes()).hexdigest()
+            expected = ""
+            for line in sums_txt.splitlines():
+                if asset["name"] in line:
+                    expected = line.split()[0].strip()
+                    break
+            if expected and actual.lower() != expected.lower():
+                tmp_bin.unlink(missing_ok=True)
+                return {"ok": False, "error": "SHA256-Prüfsumme stimmt nicht überein — Update abgebrochen!"}
+
+        tmp_bin.chmod(tmp_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        backup = target_bin.with_suffix(".old")
+        if backup.exists():
+            backup.unlink(missing_ok=True)
+        target_bin.replace(backup)
+        tmp_bin.replace(target_bin)
+        return {"ok": True, "updated": True, "from": info["current"], "to": info["latest"]}
+
+    # Case 2: Source / Git checkout
+    git_dir = HERE.parent / ".git"
+    if git_dir.exists():
+        res = subprocess.run(["git", "-C", str(HERE.parent), "pull", "--ff-only"], capture_output=True, text=True)
+        return {
+            "ok": res.returncode == 0,
+            "mode": "git",
+            "stdout": res.stdout.strip(),
+            "stderr": res.stderr.strip(),
+            "version": current_version(),
+        }
+    return info
+
+
+def register_native_messaging(extension_ids: list[str] | None = None) -> list[str]:
+    """
+    Registers Chrome Native Messaging manifest for Chrome, Comet, Brave, Edge, and Chromium
+    on macOS, Windows, and Linux.
+    """
+    sys_name = platform.system().lower()
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    if getattr(sys, "frozen", False):
+        host_path = str(Path(sys.executable).resolve())
+    else:
+        # Small wrapper script invoking native_host.py
+        if sys_name == "windows":
+            wrapper = DATA_DIR / "ghost-tab-native-host.bat"
+            wrapper.write_text(f'@echo off\r\n"{sys.executable}" "{HERE / "native_host.py"}" %*\r\n', encoding="utf-8")
+        else:
+            wrapper = DATA_DIR / "ghost-tab-native-host.sh"
+            wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{HERE / "native_host.py"}" "$@"\n', encoding="utf-8")
+            wrapper.chmod(0o755)
+        host_path = str(wrapper)
+
+    allowed = [f"chrome-extension://{eid}/" for eid in (extension_ids or []) if eid]
+    if not allowed:
+        # Wildcard placeholder note — user adds their unpacked or Web Store extension ID
+        allowed = ["chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"]
+
+    manifest = {
+        "name": NATIVE_HOST_NAME,
+        "description": "Ghost-Tab OS Companion Native Messaging Host",
+        "path": host_path,
+        "type": "stdio",
+        "allowed_origins": allowed,
+    }
+    manifest_json = json.dumps(manifest, indent=2)
+    written: list[str] = []
+
+    if sys_name == "darwin":
+        targets = [
+            Path.home() / "Library/Application Support/Google/Chrome/NativeMessagingHosts",
+            Path.home() / "Library/Application Support/Comet/NativeMessagingHosts",
+            Path.home() / "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+            Path.home() / "Library/Application Support/Microsoft Edge/NativeMessagingHosts",
+        ]
+        for d in targets:
+            if d.parent.exists():
+                d.mkdir(parents=True, exist_ok=True)
+                f = d / f"{NATIVE_HOST_NAME}.json"
+                f.write_text(manifest_json, encoding="utf-8")
+                written.append(str(f))
+
+    elif sys_name == "linux":
+        targets = [
+            Path.home() / ".config/google-chrome/NativeMessagingHosts",
+            Path.home() / ".config/chromium/NativeMessagingHosts",
+            Path.home() / ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+            Path.home() / ".config/microsoft-edge/NativeMessagingHosts",
+        ]
+        for d in targets:
+            if d.parent.exists():
+                d.mkdir(parents=True, exist_ok=True)
+                f = d / f"{NATIVE_HOST_NAME}.json"
+                f.write_text(manifest_json, encoding="utf-8")
+                written.append(str(f))
+
+    elif sys_name == "windows":
+        manifest_file = DATA_DIR / f"{NATIVE_HOST_NAME}.json"
+        manifest_file.write_text(manifest_json, encoding="utf-8")
+        try:
+            import winreg  # type: ignore
+
+            for reg_path in (
+                rf"Software\Google\Chrome\NativeMessagingHosts\{NATIVE_HOST_NAME}",
+                rf"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\{NATIVE_HOST_NAME}",
+                rf"Software\Microsoft\Edge\NativeMessagingHosts\{NATIVE_HOST_NAME}",
+            ):
+                key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, reg_path)
+                winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(manifest_file))
+                winreg.CloseKey(key)
+                written.append(f"HKCU\\{reg_path}")
+        except Exception:
+            written.append(str(manifest_file))
+
+    return written
+
+
+def install_autostart() -> dict[str, Any]:
+    """Installs background autostart service cleanly on macOS, Windows, or Linux."""
+    sys_name = platform.system().lower()
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    if getattr(sys, "frozen", False):
+        cmd = [str(Path(sys.executable).resolve()), "serve"]
+    else:
+        cmd = [sys.executable, str(HERE / "server.py")]
+
+    if sys_name == "darwin":
+        plist = Path.home() / "Library/LaunchAgents/com.ghosttab.companion.plist"
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        args_xml = "\n".join(f"        <string>{a}</string>" for a in cmd)
+        plist.write_text(
+            f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>com.ghosttab.companion</string>
+    <key>ProgramArguments</key>
+    <array>
+{args_xml}
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>StandardOutPath</key><string>{DATA_DIR / "server.log"}</string>
+    <key>StandardErrorPath</key><string>{DATA_DIR / "server.err.log"}</string>
+</dict>
+</plist>
+""",
+            encoding="utf-8",
+        )
+        return {"ok": True, "os": "macOS", "service": str(plist)}
+
+    if sys_name == "linux":
+        unit = Path.home() / ".config/systemd/user/ghost-tab-os.service"
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        exec_str = " ".join(f'"{a}"' for a in cmd)
+        unit.write_text(
+            f"""[Unit]
+Description=Ghost-Tab OS Companion Server
+After=network.target
+
+[Service]
+ExecStart={exec_str}
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+""",
+            encoding="utf-8",
+        )
+        subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
+        subprocess.run(["systemctl", "--user", "enable", "--now", "ghost-tab-os.service"], check=False)
+        return {"ok": True, "os": "Linux", "service": str(unit)}
+
+    if sys_name == "windows":
+        try:
+            import winreg  # type: ignore
+
+            exec_str = " ".join(f'"{a}"' for a in cmd)
+            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)
+            winreg.SetValueEx(key, "GhostTabOS", 0, winreg.REG_SZ, exec_str)
+            winreg.CloseKey(key)
+            return {"ok": True, "os": "Windows", "service": "HKCU\\...\\Run\\GhostTabOS"}
+        except Exception as exc:
+            return {"ok": False, "os": "Windows", "error": str(exc)}
+
+    return {"ok": False, "error": f"Unsupported OS: {sys_name}"}

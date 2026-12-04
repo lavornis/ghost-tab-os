@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ghost-Tab OS · Visual Zero-RAM Board</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand" id="brandHome">
+      <span class="brand-ico">⚡</span>
+      <span>Ghost-Tab OS</span>
+    </div>
+
+    <div class="search-wrap">
+      <span class="search-ico">🔍</span>
+      <input id="searchInput" type="text" placeholder="Suche über Live-Tabs, Ghost-Tabs, Notizen & Seitentext (⌘K)..." autocomplete="off" />
+      <span class="search-meta" id="searchMeta"></span>
+    </div>
+
+    <div class="top-right">
+      <span class="pill" id="livePill">– Tabs</span>
+      <button id="btnFreezeInactive" class="freeze">❄️ Inaktive einfrieren</button>
+      <div class="seg">
+        <button id="btnCards" class="active">🃏 Karten</button>
+        <button id="btnList">☰ Liste</button>
+      </div>
+      <button id="btnTheme" title="Hell / Dunkel">🌙</button>
+    </div>
+  </header>
+
+  <nav class="sp-nav" id="spNav">
+    <button class="sm" data-tab="ghost">👻 Ghost</button>
+    <button class="sm" data-tab="live">⚡ Live</button>
+    <button class="sm" data-tab="workspaces">📦 Spaces</button>
+    <button class="sm" data-tab="snapshots">🛡 Recovery</button>
+    <button class="sm" data-tab="settings">⚙️</button>
+  </nav>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <div>
+        <div class="sb-title">Ansichten</div>
+        <div class="sb-item active" data-tab="ghost">
+          <div class="sb-left"><span>👻</span><span>Ghost-Tabs</span></div>
+          <span class="sb-cnt" id="cnt-ghost">0</span>
+        </div>
+        <div class="sb-item" data-tab="live">
+          <div class="sb-left"><span>⚡</span><span>Live-Tabs</span></div>
+          <span class="sb-cnt" id="cnt-live">0</span>
+        </div>
+        <div class="sb-item" data-tab="workspaces">
+          <div class="sb-left"><span>📦</span><span>Workspaces</span></div>
+          <span class="sb-cnt" id="cnt-ws">0</span>
+        </div>
+        <div class="sb-item" data-tab="snapshots">
+          <div class="sb-left"><span>🛡</span><span>Crash-Recovery</span></div>
+          <span class="sb-cnt" id="cnt-snaps">0</span>
+        </div>
+        <div class="sb-item" data-tab="settings">
+          <div class="sb-left"><span>⚙️</span><span>Einstellungen</span></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="sb-title">Workspaces (Drag & Drop)</div>
+        <div id="sbWorkspaces"></div>
+      </div>
+
+      <div>
+        <div class="sb-title">Themen</div>
+        <div id="sbTags"></div>
+      </div>
+
+      <div class="sb-footer">
+        <div id="companionPill" class="pill" style="text-align:center;margin-bottom:4px">⚪ Standalone</div>
+        <button id="btnObsidianSync" style="display:none">📝 Obsidian-Digest syncen</button>
+        <button id="btnSnapshotAll">📸 Snapshot alle Fenster</button>
+        <button id="btnDiscard">💤 Inaktive schlafen legen</button>
+        <button id="btnDedup">🧹 Doppelte Tabs schließen</button>
+        <button id="btnNewWs">＋ Neuer Workspace</button>
+      </div>
+    </aside>
+
+    <main class="stage">
+      <div class="stage-head">
+        <div>
+          <div class="stage-title" id="stageTitle">👻 Ghost-Tabs</div>
+          <div class="stage-sub" id="stageSub"></div>
+        </div>
+        <div id="stageActions" style="display:flex;gap:7px;flex-wrap:wrap"></div>
+      </div>
+      <div id="content"></div>
+    </main>
+  </div>
+
+  <input id="importFile" type="file" accept=".json" style="display:none" />
+  <div class="toast" id="toast"></div>
+  <script type="module" src="board.js"></script>
+</body>
+</html>

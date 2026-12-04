@@ -1,0 +1,13 @@
+# Ghost-Tab OS — Git ignore
+__pycache__/
+*.py[cod]
+.DS_Store
+dist/
+build/
+*.spec
+*.zip
+*.sqlite
+*.db
+*.db-wal
+*.db-shm
+.env

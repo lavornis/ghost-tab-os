@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""
+Ghost-Tab OS — Lightweight Local HTTP Server & Background Reaper Daemon
+Listens on 127.0.0.1:4884, uses ~20 MB RAM, serves Spatial Tab Canvas + JSON API.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import time
+import urllib.parse
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import comet_bridge as cb
+import installer
+import native_host
+import obsidian_sync
+import rebuild_favicons
+import thumbnails
+import vault
+
+UI_PATH = HERE / "ui.html"
+_FAVICON_PNG: bytes | None = None
+_UPDATE_CACHE: dict[str, Any] = {"ts": 0, "data": None}
+
+
+def _get_favicon_png() -> bytes:
+    global _FAVICON_PNG
+    if _FAVICON_PNG is None:
+        _, _FAVICON_PNG = rebuild_favicons.make_vault_icon_pngs()
+    return _FAVICON_PNG
+
+
+def _reaper_loop() -> None:
+    while True:
+        try:
+            cb.run_reaper_tick()
+        except Exception:
+            pass
+        time.sleep(60)
+
+
+class TabOSHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return  # silent unless error
+
+    def _cors_origin(self) -> str:
+        origin = self.headers.get("Origin") or ""
+        if origin.startswith(("chrome-extension://", "moz-extension://", "http://127.0.0.1", "http://localhost")):
+            return origin
+        return ""
+
+    def _send_cors_headers(self) -> None:
+        orig = self._cors_origin()
+        if orig:
+            self.send_header("Access-Control-Allow-Origin", orig)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self._send_cors_headers()
+        self.end_headers()
+
+    def _send_json(self, payload: Any, status: int = 200) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _read_json(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(min(length, 2_000_000))
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except Exception:
+            return {}
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path in ("/", "/index.html"):
+            html_bytes = UI_PATH.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html_bytes)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(html_bytes)
+            return
+
+        if path in ("/favicon.ico", "/favicon.png"):
+            png = _get_favicon_png()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            self.wfile.write(png)
+            return
+
+        if path.startswith("/thumbs/"):
+            fname = Path(path).name
+            if not fname.endswith((".jpg", ".webp", ".png")) or "/" in fname or ".." in fname:
+                self.send_error(404)
+                return
+            tpath = thumbnails.THUMBS_DIR / fname
+            if not tpath.exists():
+                self.send_error(404)
+                return
+            raw = tpath.read_bytes()
+            ctype = "image/webp" if fname.endswith(".webp") else ("image/png" if fname.endswith(".png") else "image/jpeg")
+            self.send_response(HTTPStatus.OK)
+            self._send_cors_headers()
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "public, max-age=604800")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if path == "/api/favicon":
+            dom = (qs.get("domain") or [""])[0]
+            raw = thumbnails.get_cached_domain_favicon(dom)
+            if not raw:
+                self.send_error(404)
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "public, max-age=604800")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if path == "/api/health":
+            self._send_json({"ok": True, "version": installer.current_version(), "ts": int(time.time())})
+            return
+
+        if path == "/api/bridge/status":
+            stats = vault.get_stats()
+            ov = obsidian_sync.get_obsidian_vault_path()
+            self._send_json(
+                {
+                    "ok": True,
+                    "version": installer.current_version(),
+                    "github_repo": installer.DEFAULT_GITHUB_REPO,
+                    "obsidian_vault": str(ov) if ov else "",
+                    "ghost_tabs": stats["ghost_tabs"],
+                    "bookmarks": stats["bookmarks"],
+                    "sessions_count": stats["sessions_count"],
+                    "db_mb": stats["db_mb"],
+                }
+            )
+            return
+
+        if path == "/api/bridge/check-update":
+            now = int(time.time())
+            if not _UPDATE_CACHE["data"] or (now - _UPDATE_CACHE["ts"]) > 21600:
+                _UPDATE_CACHE["data"] = installer.check_github_update()
+                _UPDATE_CACHE["ts"] = now
+            self._send_json(_UPDATE_CACHE["data"])
+            return
+
+        if path == "/api/overview":
+            stats = vault.get_stats()
+            telemetry = cb.get_comet_telemetry()
+            cfg = vault.load_config()
+            bm_mb = (
+                round(cb.COMET_BOOKMARKS_PATH.stat().st_size / (1024 * 1024), 2)
+                if cb.COMET_BOOKMARKS_PATH.exists()
+                else 0.0
+            )
+            self._send_json(
+                {
+                    "stats": stats,
+                    "comet": telemetry,
+                    "comet_bookmarks_mb": bm_mb,
+                    "config": cfg,
+                }
+            )
+            return
+
+        if path == "/api/live":
+            tabs = cb.list_live_tabs()
+            telemetry = cb.get_comet_telemetry()
+            self._send_json({"tabs": tabs, "comet": telemetry})
+            return
+
+        if path == "/api/search":
+            q = (qs.get("q") or [""])[0]
+            kind = (qs.get("kind") or ["all"])[0]
+            domain = (qs.get("domain") or [""])[0]
+            folder = (qs.get("folder") or [""])[0]
+            session_id = (qs.get("session_id") or [""])[0]
+            tag = (qs.get("tag") or [""])[0]
+            limit = min(200, max(1, int((qs.get("limit") or ["80"])[0])))
+            offset = max(0, int((qs.get("offset") or ["0"])[0]))
+            items, ms = vault.search_items(
+                q,
+                kind=kind,
+                domain=domain,
+                folder=folder,
+                session_id=session_id,
+                tag=tag,
+                limit=limit,
+                offset=offset,
+            )
+            self._send_json({"items": items, "elapsed_ms": ms, "count": len(items)})
+            return
+
+        if path == "/api/folders":
+            prefix = (qs.get("prefix") or [""])[0]
+            limit = min(200, max(1, int((qs.get("limit") or ["120"])[0])))
+            offset = max(0, int((qs.get("offset") or ["0"])[0]))
+            res = vault.list_folder_view(prefix, limit=limit, offset=offset)
+            self._send_json(res)
+            return
+
+        if path == "/api/clusters":
+            conn = vault.get_conn()
+            rows = conn.execute(
+                """
+                SELECT domain, COUNT(*) as cnt
+                FROM items
+                WHERE status != 'trashed' AND kind='ghost_tab' AND domain != ''
+                GROUP BY domain
+                ORDER BY cnt DESC
+                LIMIT 24
+                """
+            ).fetchall()
+            clusters = []
+            for r in rows:
+                dom = r["domain"]
+                sample = [
+                    dict(x)
+                    for x in conn.execute(
+                        "SELECT id, title, url, frozen_at, tags, excerpt, thumb, domain FROM items WHERE status!='trashed' AND kind='ghost_tab' AND domain=? ORDER BY frozen_at DESC LIMIT 10",
+                        (dom,),
+                    ).fetchall()
+                ]
+                clusters.append({"domain": dom, "count": r["cnt"], "items": sample})
+            conn.close()
+            self._send_json({"clusters": clusters})
+            return
+
+        self._send_json({"error": "not found"}, status=404)
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        body = self._read_json()
+
+        try:
+            if path == "/api/focus":
+                ok = cb.focus_live_tab(int(body["window_idx"]), int(body["tab_idx"]))
+                self._send_json({"ok": ok})
+                return
+
+            if path == "/api/thaw":
+                res = cb.thaw_item(int(body["id"]), new_window=bool(body.get("new_window", False)))
+                self._send_json(res)
+                return
+
+            if path == "/api/open-url":
+                ok = cb.open_url_in_comet(str(body["url"]), new_window=bool(body.get("new_window", False)))
+                self._send_json({"ok": ok})
+                return
+
+            if path == "/api/snapshot-all":
+                res = cb.snapshot_all_live_tabs(close_after=False, keep_window_1=False)
+                self._send_json({"ok": True, **res})
+                return
+
+            if path == "/api/freeze-inactive":
+                res = cb.snapshot_all_live_tabs(close_after=True, keep_window_1=True)
+                self._send_json({"ok": True, **res})
+                return
+
+            if path == "/api/freeze-all":
+                res = cb.snapshot_all_live_tabs(close_after=True, keep_window_1=False)
+                self._send_json({"ok": True, **res})
+                return
+
+            if path == "/api/freeze-window":
+                res = cb.freeze_window(
+                    int(body["window_idx"]),
+                    name=str(body.get("name") or ""),
+                    close_after=bool(body.get("close_after", True)),
+                )
+                self._send_json({"ok": True, **res})
+                return
+
+            if path == "/api/freeze-tab":
+                res = cb.freeze_single_tab(
+                    int(body["window_idx"]),
+                    int(body["tab_idx"]),
+                    close_after=bool(body.get("close_after", True)),
+                )
+                self._send_json({"ok": True, **res})
+                return
+
+            if path == "/api/context-swap":
+                res = cb.context_swap_session(
+                    str(body["session_id"]),
+                    freeze_current_window=bool(body.get("freeze_current", True)),
+                )
+                self._send_json(res)
+                return
+
+            if path == "/api/item-action":
+                item_id = int(body["id"])
+                action = str(body["action"])
+                conn = vault.get_conn()
+                with conn:
+                    if action == "pin":
+                        conn.execute("UPDATE items SET pinned = CASE WHEN pinned=1 THEN 0 ELSE 1 END WHERE id=?", (item_id,))
+                    elif action == "trash":
+                        conn.execute("UPDATE items SET status='trashed' WHERE id=?", (item_id,))
+                    elif action == "archive":
+                        conn.execute("UPDATE items SET kind='archive', status='cold' WHERE id=?", (item_id,))
+                conn.close()
+                self._send_json({"ok": True})
+                return
+
+            if path == "/api/config":
+                cfg = vault.load_config()
+                for k in ("auto_reaper_enabled", "idle_minutes", "max_live_tabs", "enrich_on_freeze", "whitelist_domains"):
+                    if k in body:
+                        cfg[k] = body[k]
+                vault.save_config(cfg)
+                self._send_json({"ok": True, "config": cfg})
+                return
+
+            if path == "/api/slim-bookmarks":
+                res = cb.slim_comet_bookmarks(restart_comet=True)
+                self._send_json(res)
+                return
+
+            if path == "/api/backfill-thumbs":
+                res = thumbnails.backfill_ghost_thumbnails(limit=int(body.get("limit", 250)))
+                self._send_json({"ok": True, **res})
+                return
+
+            if path == "/api/bridge/sync-tab":
+                res = native_host.handle_message({"action": "sync_tab", **body})
+                self._send_json(res)
+                return
+
+            if path == "/api/bridge/obsidian-sync":
+                res = obsidian_sync.sync_ghost_tabs_to_obsidian(days=int(body.get("days", 14)))
+                self._send_json(res)
+                return
+
+            if path == "/api/bridge/update":
+                res = installer.self_update_from_github()
+                self._send_json(res)
+                return
+
+            self._send_json({"error": "unknown endpoint"}, status=404)
+        except Exception as exc:
+            self._send_json({"ok": False, "error": str(exc)}, status=500)
+
+
+def main() -> None:
+    vault.init_db()
+    cfg = vault.load_config()
+    port = int(cfg.get("port", 4884))
+
+    reaper_thread = threading.Thread(target=_reaper_loop, daemon=True)
+    reaper_thread.start()
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), TabOSHandler)
+    print(f"Ghost-Tab OS running at http://127.0.0.1:{port}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

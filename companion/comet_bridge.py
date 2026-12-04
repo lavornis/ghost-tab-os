@@ -1,0 +1,855 @@
+#!/usr/bin/env python3
+"""
+Ghost-Tab OS — Comet Native Bridge (AppleScript), Freeze/Thaw/Context-Swap & Reader Enricher
+Works natively with Comet.app on macOS without requiring any heavy browser extensions.
+"""
+
+from __future__ import annotations
+
+import gzip
+import html
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import threading
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from vault import (
+    ACTIVITY_PATH,
+    BACKUP_DIR,
+    extract_domain,
+    get_conn,
+    init_db,
+    load_config,
+    unwrap_url,
+    upsert_item,
+)
+
+COMET_BOOKMARKS_PATH = Path.home() / "Library/Application Support/Comet/Default/Bookmarks"
+
+_enrich_queue: queue.Queue[tuple[int, str]] = queue.Queue()
+_enrich_started = False
+_enrich_lock = threading.Lock()
+
+
+def _run_osascript(script: str, timeout: float = 8.0) -> str:
+    proc = subprocess.run(
+        ["osascript", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or proc.stdout or "osascript failed").strip())
+    return proc.stdout
+
+
+def is_comet_running() -> bool:
+    try:
+        out = subprocess.check_output(["pgrep", "-x", "Comet"], stderr=subprocess.DEVNULL)
+        return bool(out.strip())
+    except Exception:
+        return False
+
+
+def get_comet_telemetry() -> dict[str, Any]:
+    """Lightweight RSS/CPU telemetry for Comet processes."""
+    try:
+        out = subprocess.check_output(["ps", "-axo", "rss,pcpu,args"], text=True, timeout=3)
+    except Exception:
+        return {"running": False, "procs": 0, "rss_gb": 0.0, "cpu_pct": 0.0, "renderers": 0}
+
+    procs = 0
+    renderers = 0
+    rss_kb = 0
+    cpu = 0.0
+    for line in out.splitlines():
+        if "/Applications/Comet.app/" not in line:
+            continue
+        parts = line.strip().split(None, 2)
+        if len(parts) < 3:
+            continue
+        try:
+            r = int(parts[0])
+            c = float(parts[1])
+        except ValueError:
+            continue
+        procs += 1
+        rss_kb += r
+        cpu += c
+        if "--type=renderer" in parts[2] and "--extension-process" not in parts[2]:
+            renderers += 1
+    return {
+        "running": procs > 0,
+        "procs": procs,
+        "renderers": renderers,
+        "rss_gb": round(rss_kb / 1048576.0, 2),
+        "cpu_pct": round(cpu, 1),
+    }
+
+
+def list_live_tabs() -> list[dict[str, Any]]:
+    """Lists all open Comet windows and tabs via native AppleScript."""
+    if not is_comet_running():
+        return []
+
+    script = r'''
+    set sep to ASCII character 31
+    set rec to ASCII character 30
+    set outList to {}
+    tell application "Comet"
+        set wIdx to 0
+        repeat with w in windows
+            set wIdx to wIdx + 1
+            try
+                set actIdx to active tab index of w
+            on error
+                set actIdx to 0
+            end try
+            try
+                set wId to id of w
+            on error
+                set wId to wIdx
+            end try
+            set tIdx to 0
+            try
+                set tabList to tabs of w
+            on error
+                set tabList to {}
+            end try
+            repeat with t in tabList
+                set tIdx to tIdx + 1
+                try
+                    set tUrl to URL of t
+                on error
+                    set tUrl to ""
+                end try
+                try
+                    set tTitle to title of t
+                on error
+                    set tTitle to ""
+                end try
+                set isAct to "0"
+                if tIdx is equal to actIdx then set isAct to "1"
+                set end of outList to (wIdx as text) & sep & (wId as text) & sep & (tIdx as text) & sep & isAct & sep & tTitle & sep & tUrl
+            end repeat
+        end repeat
+    end tell
+    set AppleScript's text item delimiters to rec
+    return outList as text
+    '''
+    try:
+        raw = _run_osascript(script, timeout=10.0)
+    except Exception:
+        return []
+
+    tabs: list[dict[str, Any]] = []
+    if not raw.strip():
+        return tabs
+
+    for entry in raw.split("\x1e"):
+        if not entry:
+            continue
+        parts = entry.split("\x1f")
+        if len(parts) < 6:
+            continue
+        w_idx, w_id, t_idx, is_act, title, url = parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+        clean_url, clean_title, _ = unwrap_url(url, title)
+        tabs.append(
+            {
+                "window_idx": int(w_idx),
+                "window_id": w_id,
+                "tab_idx": int(t_idx),
+                "active": is_act == "1",
+                "title": (clean_title or title or clean_url[:80]).strip(),
+                "url": clean_url or url,
+                "raw_url": url,
+                "domain": extract_domain(clean_url or url),
+            }
+        )
+    return tabs
+
+
+def focus_live_tab(window_idx: int, tab_idx: int) -> bool:
+    script = f'''
+    tell application "Comet"
+        activate
+        if (count of windows) >= {int(window_idx)} then
+            set w to window {int(window_idx)}
+            set index of w to 1
+            if (count of tabs of w) >= {int(tab_idx)} then
+                set active tab index of w to {int(tab_idx)}
+            end if
+        end if
+    end tell
+    '''
+    _run_osascript(script, timeout=5.0)
+    return True
+
+
+def open_url_in_comet(url: str, new_window: bool = False) -> bool:
+    safe_url = url.replace("\\", "\\\\").replace('"', '\\"')
+    if new_window:
+        script = f'''
+        tell application "Comet"
+            activate
+            set w to make new window
+            set URL of active tab of w to "{safe_url}"
+        end tell
+        '''
+    else:
+        script = f'''
+        tell application "Comet"
+            activate
+            if (count of windows) = 0 then
+                set w to make new window
+                set URL of active tab of w to "{safe_url}"
+            else
+                tell window 1
+                    make new tab with properties {{URL:"{safe_url}"}}
+                end tell
+            end if
+        end tell
+        '''
+    _run_osascript(script, timeout=6.0)
+    return True
+
+
+def open_urls_in_new_window(urls: list[str]) -> int:
+    clean_urls = [u for u in urls if u.startswith(("http://", "https://"))][:60]
+    if not clean_urls:
+        return 0
+    lines = ['tell application "Comet"', "activate", "set w to make new window"]
+    for idx, u in enumerate(clean_urls):
+        su = u.replace("\\", "\\\\").replace('"', '\\"')
+        if idx == 0:
+            lines.append(f'set URL of active tab of w to "{su}"')
+        else:
+            lines.append(f'tell w to make new tab with properties {{URL:"{su}"}}')
+    lines.append("end tell")
+    _run_osascript("\n".join(lines), timeout=12.0)
+    return len(clean_urls)
+
+
+def _close_tab_matching(window_idx: int, tab_idx: int, expected_url: str) -> bool:
+    safe_url = expected_url.replace("\\", "\\\\").replace('"', '\\"')
+    script = f'''
+    tell application "Comet"
+        if (count of windows) >= {int(window_idx)} then
+            set w to window {int(window_idx)}
+            if (count of tabs of w) >= {int(tab_idx)} then
+                set t to tab {int(tab_idx)} of w
+                if (URL of t) is equal to "{safe_url}" then
+                    close t
+                    return "closed"
+                end if
+            end if
+            repeat with t in (reverse of (tabs of w))
+                if (URL of t) is equal to "{safe_url}" then
+                    close t
+                    return "closed"
+                end if
+            end repeat
+        end if
+        return "not_found"
+    end tell
+    '''
+    res = _run_osascript(script, timeout=6.0).strip()
+    return res == "closed"
+
+
+def _close_window(window_idx: int) -> bool:
+    script = f'''
+    tell application "Comet"
+        if (count of windows) >= {int(window_idx)} then
+            close window {int(window_idx)}
+            return "closed"
+        end if
+        return "not_found"
+    end tell
+    '''
+    return _run_osascript(script, timeout=8.0).strip() == "closed"
+
+
+# --- Async Reader Text Enricher ---
+
+def _extract_readable_excerpt(raw_html: str) -> str:
+    # Prefer meta description + stripped paragraph text
+    meta_desc = ""
+    m = re.search(
+        r'<meta[^>]+(?:name|property)=["\'](?:description|og:description)["\'][^>]+content=["\']([^"\']+)["\']',
+        raw_html,
+        re.I,
+    )
+    if not m:
+        m = re.search(
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:name|property)=["\'](?:description|og:description)["\']',
+            raw_html,
+            re.I,
+        )
+    if m:
+        meta_desc = html.unescape(m.group(1)).strip()
+
+    cleaned = re.sub(r"<(script|style|noscript|svg|nav|footer|header)[^>]*>.*?</\1>", " ", raw_html, flags=re.S | re.I)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    cleaned = html.unescape(cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    combined = f"{meta_desc} — {cleaned}" if meta_desc else cleaned
+    return combined[:3500]
+
+
+def _enrich_worker() -> None:
+    import thumbnails as th
+
+    while True:
+        item_id, url = _enrich_queue.get()
+        try:
+            if not url.startswith(("http://", "https://")):
+                continue
+            dom = extract_domain(url)
+            if dom in ("127.0.0.1", "localhost"):
+                continue
+            fname, excerpt = th.fetch_thumb_and_excerpt(url)
+            if fname or excerpt:
+                conn = get_conn()
+                with conn:
+                    conn.execute(
+                        """
+                        UPDATE items
+                        SET thumb = CASE WHEN ? != '' THEN ? ELSE thumb END,
+                            excerpt = CASE WHEN length(?) > length(excerpt) THEN ? ELSE excerpt END
+                        WHERE id = ?
+                        """,
+                        (fname, fname, excerpt, excerpt, item_id),
+                    )
+                conn.close()
+        except Exception:
+            pass
+        finally:
+            _enrich_queue.task_done()
+
+
+def queue_enrichment(items: list[tuple[int, str]]) -> None:
+    global _enrich_started
+    cfg = load_config()
+    if not cfg.get("enrich_on_freeze", True):
+        return
+    with _enrich_lock:
+        if not _enrich_started:
+            for _ in range(3):
+                t = threading.Thread(target=_enrich_worker, daemon=True)
+                t.start()
+            _enrich_started = True
+    for pair in items[:80]:
+        _enrich_queue.put(pair)
+
+
+# --- High-level Freeze / Snapshot / Thaw / Context-Swap ---
+
+def _make_window_name(window_idx: int, tabs: list[dict[str, Any]]) -> str:
+    doms: dict[str, int] = {}
+    for t in tabs:
+        d = t.get("domain") or ""
+        if d:
+            doms[d] = doms.get(d, 0) + 1
+    top = [k for k, _ in sorted(doms.items(), key=lambda x: -x[1])[:2]]
+    hint = ", ".join(top) if top else "Mix"
+    ts = datetime.now().strftime("%d.%m %H:%M")
+    return f"Fenster {window_idx} · {hint} ({ts})"
+
+
+def snapshot_all_live_tabs(close_after: bool = False, keep_window_1: bool = False) -> dict[str, Any]:
+    """
+    Captures all currently open Comet tabs grouped by window into vault.db.
+    If close_after=True, closes frozen windows after verified DB commit.
+    """
+    init_db()
+    tabs = list_live_tabs()
+    if not tabs:
+        return {"windows": 0, "saved": 0, "closed_windows": 0, "sessions": []}
+
+    by_win: dict[int, list[dict[str, Any]]] = {}
+    for t in tabs:
+        by_win.setdefault(t["window_idx"], []).append(t)
+
+    now = int(time.time())
+    conn = get_conn()
+    saved_ids: list[tuple[int, str]] = []
+    created_sessions: list[dict[str, Any]] = []
+    windows_to_close: list[int] = []
+
+    with conn:
+        for w_idx in sorted(by_win.keys()):
+            if keep_window_1 and w_idx == 1:
+                continue
+            w_tabs = by_win[w_idx]
+            sid = f"win-{now}-{w_idx}"
+            sname = _make_window_name(w_idx, w_tabs)
+            cnt = 0
+            for t in w_tabs:
+                u = t["url"]
+                # Skip Ghost-Tab OS own board tab!
+                if "127.0.0.1:4884" in u or "localhost:4884" in u:
+                    continue
+                item_id = upsert_item(
+                    conn,
+                    url=u,
+                    title=t["title"],
+                    kind="ghost_tab",
+                    folder=sname,
+                    session_id=sid,
+                    window_idx=w_idx,
+                    frozen_at=now,
+                    status="warm",
+                )
+                if item_id:
+                    cnt += 1
+                    saved_ids.append((item_id, u))
+            if cnt > 0:
+                conn.execute(
+                    "INSERT OR REPLACE INTO sessions(id, name, tab_count, created_at, notes) VALUES (?, ?, ?, ?, ?)",
+                    (sid, sname, cnt, now, f"Snapshot aus Comet Fenster {w_idx}"),
+                )
+                created_sessions.append({"id": sid, "name": sname, "tab_count": cnt, "window_idx": w_idx})
+                if close_after:
+                    windows_to_close.append(w_idx)
+    conn.close()
+
+    closed_windows = 0
+    if close_after and windows_to_close:
+        # Close from highest window index downwards so indices don't shift!
+        for w_idx in sorted(windows_to_close, reverse=True):
+            try:
+                if _close_window(w_idx):
+                    closed_windows += 1
+            except Exception:
+                pass
+
+    queue_enrichment(saved_ids)
+    return {
+        "windows": len(created_sessions),
+        "saved": len(saved_ids),
+        "closed_windows": closed_windows,
+        "sessions": created_sessions,
+    }
+
+
+def freeze_window(window_idx: int, name: str = "", close_after: bool = True) -> dict[str, Any]:
+    init_db()
+    tabs = [t for t in list_live_tabs() if t["window_idx"] == int(window_idx)]
+    if not tabs:
+        return {"saved": 0, "closed": False, "session_id": ""}
+    now = int(time.time())
+    sid = f"win-{now}-{window_idx}"
+    sname = name.strip() or _make_window_name(window_idx, tabs)
+    saved_ids: list[tuple[int, str]] = []
+
+    conn = get_conn()
+    with conn:
+        for t in tabs:
+            u = t["url"]
+            if "127.0.0.1:4884" in u or "localhost:4884" in u:
+                continue
+            item_id = upsert_item(
+                conn,
+                url=u,
+                title=t["title"],
+                kind="ghost_tab",
+                folder=sname,
+                session_id=sid,
+                window_idx=window_idx,
+                frozen_at=now,
+                status="warm",
+            )
+            if item_id:
+                saved_ids.append((item_id, u))
+        if saved_ids:
+            conn.execute(
+                "INSERT OR REPLACE INTO sessions(id, name, tab_count, created_at, notes) VALUES (?, ?, ?, ?, ?)",
+                (sid, sname, len(saved_ids), now, f"Eingefroren aus Comet Fenster {window_idx}"),
+            )
+    conn.close()
+
+    closed = False
+    if close_after and saved_ids:
+        closed = _close_window(window_idx)
+
+    queue_enrichment(saved_ids)
+    return {"saved": len(saved_ids), "closed": closed, "session_id": sid, "name": sname}
+
+
+def freeze_single_tab(window_idx: int, tab_idx: int, close_after: bool = True) -> dict[str, Any]:
+    init_db()
+    tabs = list_live_tabs()
+    target = next((t for t in tabs if t["window_idx"] == int(window_idx) and t["tab_idx"] == int(tab_idx)), None)
+    if not target:
+        return {"saved": False, "closed": False}
+
+    now = int(time.time())
+    conn = get_conn()
+    with conn:
+        item_id = upsert_item(
+            conn,
+            url=target["url"],
+            title=target["title"],
+            kind="ghost_tab",
+            folder=f"Einzeln · {target['domain']}",
+            window_idx=window_idx,
+            frozen_at=now,
+            status="warm",
+        )
+    conn.close()
+
+    closed = False
+    if close_after and item_id:
+        closed = _close_tab_matching(window_idx, tab_idx, target["raw_url"])
+    if item_id:
+        queue_enrichment([(item_id, target["url"])])
+    return {"saved": bool(item_id), "item_id": item_id, "closed": closed, "title": target["title"]}
+
+
+def thaw_item(item_id: int, new_window: bool = False) -> dict[str, Any]:
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM items WHERE id = ?", (int(item_id),)).fetchone()
+    if not row:
+        conn.close()
+        return {"ok": False, "error": "Item not found"}
+    url = row["url"]
+    open_url_in_comet(url, new_window=new_window)
+    with conn:
+        conn.execute(
+            "UPDATE items SET last_opened_at=?, visit_count=visit_count+1 WHERE id=?",
+            (int(time.time()), int(item_id)),
+        )
+    conn.close()
+    return {"ok": True, "url": url, "title": row["title"]}
+
+
+def context_swap_session(session_id: str, freeze_current_window: bool = True) -> dict[str, Any]:
+    """
+    True zero-RAM Context-Swap:
+    1. Freezes current front Comet window (window 1) into a saved session so nothing is lost
+    2. Opens all tabs of target session_id in a fresh Comet window
+    """
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT id, url, title FROM items WHERE session_id = ? AND status != 'trashed' ORDER BY id ASC LIMIT 50",
+        (session_id,),
+    ).fetchall()
+    conn.close()
+    if not rows:
+        return {"ok": False, "error": "Session leer oder nicht gefunden"}
+
+    frozen_res = None
+    if freeze_current_window and is_comet_running():
+        frozen_res = freeze_window(1, close_after=True)
+
+    opened = open_urls_in_new_window([r["url"] for r in rows])
+    now = int(time.time())
+    conn = get_conn()
+    with conn:
+        conn.executemany(
+            "UPDATE items SET last_opened_at=?, visit_count=visit_count+1 WHERE id=?",
+            [(now, r["id"]) for r in rows],
+        )
+    conn.close()
+    return {"ok": True, "opened": opened, "frozen_previous": frozen_res}
+
+
+# --- Auto-Reaper (idle tab tracking & gentle eviction) ---
+
+def _load_activity() -> dict[str, int]:
+    if ACTIVITY_PATH.exists():
+        try:
+            return json.loads(ACTIVITY_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def _save_activity(act: dict[str, int]) -> None:
+    tmp = ACTIVITY_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(act), encoding="utf-8")
+    tmp.replace(ACTIVITY_PATH)
+
+
+def run_reaper_tick() -> dict[str, Any]:
+    """
+    Tracks active tab touch times. If auto_reaper_enabled=True in config,
+    evicts non-whitelisted idle tabs older than idle_minutes into vault.db.
+    """
+    cfg = load_config()
+    if not is_comet_running():
+        return {"reaped": 0, "live_tabs": 0, "enabled": cfg.get("auto_reaper_enabled", False)}
+
+    tabs = list_live_tabs()
+    now = int(time.time())
+    act = _load_activity()
+
+    # Record current tabs; update last-active timestamp for front window's active tab
+    live_keys = set()
+    for t in tabs:
+        key = f"{t['window_id']}:{t['raw_url']}"
+        live_keys.add(key)
+        if key not in act:
+            act[key] = now
+        if t["window_idx"] == 1 and t["active"]:
+            act[key] = now
+
+    # Prune closed tabs from activity map
+    act = {k: v for k, v in act.items() if k in live_keys}
+    _save_activity(act)
+
+    if not cfg.get("auto_reaper_enabled", False):
+        return {"reaped": 0, "live_tabs": len(tabs), "enabled": False}
+
+    idle_sec = max(5, int(cfg.get("idle_minutes", 45))) * 60
+    whitelist = {d.lower() for d in cfg.get("whitelist_domains", [])}
+    candidates = []
+    for t in tabs:
+        if t["window_idx"] == 1 and t["active"] and cfg.get("keep_front_window_active_tab", True):
+            continue
+        dom = t["domain"].lower()
+        if any(dom == w or dom.endswith("." + w) for w in whitelist):
+            continue
+        if "127.0.0.1:4884" in t["url"] or "localhost:4884" in t["url"]:
+            continue
+        key = f"{t['window_id']}:{t['raw_url']}"
+        age = now - act.get(key, now)
+        if age >= idle_sec:
+            candidates.append(t)
+
+    # Reap in reverse window/tab order so indices stay valid
+    reaped = 0
+    saved_ids: list[tuple[int, str]] = []
+    if candidates:
+        conn = get_conn()
+        with conn:
+            for t in sorted(candidates, key=lambda x: (-x["window_idx"], -x["tab_idx"])):
+                item_id = upsert_item(
+                    conn,
+                    url=t["url"],
+                    title=t["title"],
+                    kind="ghost_tab",
+                    folder=f"Auto-Freeze · {datetime.now().strftime('%d.%m')}",
+                    window_idx=t["window_idx"],
+                    frozen_at=now,
+                    status="warm",
+                )
+                if item_id:
+                    saved_ids.append((item_id, t["url"]))
+        conn.close()
+
+        for t in sorted(candidates, key=lambda x: (-x["window_idx"], -x["tab_idx"])):
+            try:
+                if _close_tab_matching(t["window_idx"], t["tab_idx"], t["raw_url"]):
+                    reaped += 1
+            except Exception:
+                pass
+        queue_enrichment(saved_ids)
+
+    return {"reaped": reaped, "live_tabs": len(tabs) - reaped, "enabled": True}
+
+
+# --- Safe Comet 163MB Bookmarks Slimmer ---
+
+def backup_comet_bookmarks() -> Path | None:
+    if not COMET_BOOKMARKS_PATH.exists():
+        return None
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest = BACKUP_DIR / f"comet-bookmarks-{ts}.json.gz"
+    with COMET_BOOKMARKS_PATH.open("rb") as src, gzip.open(dest, "wb", compresslevel=6) as dst:
+        shutil.copyfileobj(src, dst)
+    return dest
+
+
+def slim_comet_bookmarks(
+    restart_comet: bool = True,
+    mode: str = "smart",
+    offload_folders: tuple[str, ...] = (),
+    min_urls_to_offload: int = 5000,
+) -> dict[str, Any]:
+    """
+    Smart-Hybrid Bookmark Slimmer (default mode='smart'):
+    - Creates a full gzipped backup first + snapshots all open tabs before restarting.
+    - Keeps the user's visible daily bookmark bar 1:1 intact!
+    - Unwraps any legacy suspender URLs inside kept folders so every link is clean & tiny.
+    - Replaces massive archive folders (>= min_urls_to_offload bookmarks, or explicitly listed
+      in offload_folders) in-place with 1-click Ghost-Tab OS portal bookmarks directly into
+      their Vault folder trees!
+    - Adds a compact '⚡ Vault' bookmark at the front of the bar.
+    - Removes redundant .bak / EncryptedBookmarks2 bloat so Chromium rebuilds tiny ones.
+    """
+    if not COMET_BOOKMARKS_PATH.exists():
+        return {"ok": False, "error": "Comet Bookmarks file not found"}
+
+    orig_mb = round(COMET_BOOKMARKS_PATH.stat().st_size / (1024 * 1024), 2)
+    bkp = backup_comet_bookmarks()
+
+    # Safety: snapshot currently open Comet tabs before quitting Comet
+    if is_comet_running():
+        try:
+            snapshot_all_live_tabs(close_after=False, keep_window_1=False)
+        except Exception:
+            pass
+
+    raw_data = json.loads(COMET_BOOKMARKS_PATH.read_text(encoding="utf-8", errors="ignore"))
+
+    was_running = is_comet_running()
+    if was_running:
+        try:
+            _run_osascript('tell application "Comet" to quit', timeout=12.0)
+            for _ in range(30):
+                if not is_comet_running():
+                    break
+                time.sleep(0.4)
+        except Exception:
+            pass
+
+    now_chrome = str(int((time.time() + 11644473600) * 1_000_000))
+    offload_set = {x.lower() for x in offload_folders}
+    kept_urls = 0
+    unwrapped_in_kept = 0
+    offloaded_summary: list[dict[str, Any]] = []
+
+    def count_urls(node: dict[str, Any]) -> int:
+        if node.get("type") == "url":
+            return 1
+        return sum(count_urls(c) for c in (node.get("children") or []) if isinstance(c, dict))
+
+    def clean_node(node: dict[str, Any]) -> dict[str, Any]:
+        nonlocal kept_urls, unwrapped_in_kept
+        if node.get("type") == "url":
+            kept_urls += 1
+            cu, ct, was_u = unwrap_url(node.get("url") or "", node.get("name") or "")
+            if was_u:
+                unwrapped_in_kept += 1
+                node = dict(node)
+                node["url"] = cu
+                if ct:
+                    node["name"] = ct
+            return node
+        if node.get("type") == "folder":
+            new_node = dict(node)
+            new_node["children"] = [clean_node(c) for c in (node.get("children") or []) if isinstance(c, dict)]
+            return new_node
+        return node
+
+    if mode == "smart":
+        bbar = raw_data.get("roots", {}).get("bookmark_bar", {})
+        bbar_name = (bbar.get("name") or "Lesezeichenleiste").strip()
+        old_children = bbar.get("children") or []
+        new_children: list[dict[str, Any]] = []
+
+        # Add compact 1-click Vault portal at position 0 (avoid duplicate if re-run)
+        vault_portal = {
+            "date_added": now_chrome,
+            "date_last_used": "0",
+            "guid": "00000000-0000-4000-a000-000000000001",
+            "id": "9999001",
+            "name": "⚡ Vault",
+            "type": "url",
+            "url": "http://127.0.0.1:4884",
+        }
+        new_children.append(vault_portal)
+
+        portal_idx = 10
+        for ch in old_children:
+            if not isinstance(ch, dict):
+                continue
+            cname = (ch.get("name") or "").strip()
+            curl = (ch.get("url") or "").strip()
+            # Skip already-inserted portal on re-runs
+            if curl.startswith("http://127.0.0.1:4884") and cname in ("⚡ Vault", "⚡ Ghost-Tab OS (Tabs & 234k Bookmarks)"):
+                continue
+            if ch.get("type") == "folder":
+                cnt = count_urls(ch)
+                should_offload = (cname.lower() in offload_set) or (not offload_set and cnt >= min_urls_to_offload)
+                if should_offload:
+                    label_cnt = f"{cnt/1000:.1f}k".replace(".0k", "k") if cnt >= 1000 else str(cnt)
+                    folder_q = urllib.parse.quote(f"{bbar_name}/{cname}", safe="")
+                    portal_idx += 1
+                    new_children.append(
+                        {
+                            "date_added": ch.get("date_added") or now_chrome,
+                            "date_last_used": "0",
+                            "guid": ch.get("guid") or f"00000000-0000-4000-a000-0000000000{portal_idx:02d}",
+                            "id": str(9999000 + portal_idx),
+                            "name": f"⚡ {cname} ({label_cnt} im Vault)",
+                            "type": "url",
+                            "url": f"http://127.0.0.1:4884/?tab=bookmarks&folder={folder_q}",
+                        }
+                    )
+                    offloaded_summary.append({"folder": cname, "bookmarks": cnt})
+                else:
+                    new_children.append(clean_node(ch))
+            else:
+                new_children.append(clean_node(ch))
+
+        bbar["children"] = new_children
+        raw_data["roots"]["bookmark_bar"] = bbar
+        raw_data["checksum"] = ""
+        out_data = raw_data
+    else:
+        out_data = {
+            "checksum": "",
+            "roots": {
+                "bookmark_bar": {
+                    "children": [
+                        {
+                            "date_added": now_chrome,
+                            "date_last_used": "0",
+                            "guid": "00000000-0000-4000-a000-000000000001",
+                            "id": "10",
+                            "name": "⚡ Ghost-Tab OS (Tabs & 234k Bookmarks)",
+                            "type": "url",
+                            "url": "http://127.0.0.1:4884",
+                        }
+                    ],
+                    "date_added": now_chrome,
+                    "date_last_used": "0",
+                    "date_modified": now_chrome,
+                    "guid": "0bc5d13f-2cba-5d74-951f-3f233fe6c908",
+                    "id": "1",
+                    "name": "Lesezeichenleiste",
+                    "type": "folder",
+                },
+                "other": {"children": [], "date_added": now_chrome, "date_last_used": "0", "date_modified": now_chrome, "guid": "82b081ec-3dd3-529c-8475-ab6c344590dd", "id": "2", "name": "Weitere Lesezeichen", "type": "folder"},
+                "synced": {"children": [], "date_added": now_chrome, "date_last_used": "0", "date_modified": now_chrome, "guid": "4cf2e351-0e85-532b-bb37-df045d8f8d0f", "id": "3", "name": "Mobile Lesezeichen", "type": "folder"},
+            },
+            "version": 1,
+        }
+
+    COMET_BOOKMARKS_PATH.write_text(json.dumps(out_data, indent=2, ensure_ascii=False), encoding="utf-8")
+    new_mb = round(COMET_BOOKMARKS_PATH.stat().st_size / (1024 * 1024), 2)
+    removed_mb = 0.0
+    for extra in ("Bookmarks.bak", "EncryptedBookmarks2", "EncryptedBookmarks2.bak"):
+        p = COMET_BOOKMARKS_PATH.parent / extra
+        if p.exists():
+            removed_mb += p.stat().st_size / (1024 * 1024)
+            p.unlink(missing_ok=True)
+
+    if was_running and restart_comet:
+        subprocess.Popen(["open", "-a", "Comet"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    return {
+        "ok": True,
+        "mode": mode,
+        "backup": str(bkp),
+        "before_mb": orig_mb,
+        "after_mb": new_mb,
+        "kept_bookmarks": kept_urls,
+        "unwrapped_in_kept": unwrapped_in_kept,
+        "offloaded": offloaded_summary,
+        "freed_total_mb": round((orig_mb - new_mb) + removed_mb, 1),
+    }

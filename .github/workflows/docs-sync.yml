@@ -1,0 +1,40 @@
+name: Auto-Sync Living Docs & Tests
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+
+permissions:
+  contents: write
+
+jobs:
+  sync-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate Extension JS & Python syntax
+        run: |
+          python3 -m py_compile companion/*.py scripts/*.py
+          for f in extension/*.js; do
+            node --input-type=module --check < "$f"
+          done
+      - name: Run sync_docs.py
+        run: python3 scripts/sync_docs.py
+      - name: Commit updated docs if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add extension/manifest.json README.md docs/
+          if ! git diff --cached --quiet; then
+            git commit -m "docs: auto-sync manuals, API tables, and version metadata"
+            git push
+          fi

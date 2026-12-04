@@ -1,0 +1,649 @@
+/**
+ * Ghost-Tab OS — Manifest V3 Background Service Worker
+ * - Captures real 384x216 WebP screenshots via chrome.tabs.captureVisibleTab + OffscreenCanvas
+ * - 2-Stage RAM Guard: Stage 1 native chrome.tabs.discard() + Stage 2 Ghost-Freeze to IndexedDB
+ * - Preserves Chrome Tab Groups (title + color), scrollY, and readable page excerpts
+ * - Auto Crash-Recovery snapshots every 10 min
+ * - Omnibox (`gt <query>`) + Global Hotkeys (`Alt+Shift+G/F/X`) + Deduplication
+ */
+
+import {
+  deleteLiveThumb,
+  extractDomain,
+  getAllGhostTabs,
+  getAllLiveThumbsMap,
+  getGhostTab,
+  getLiveThumb,
+  getSettings,
+  makeId,
+  putGhostTab,
+  putWorkspace,
+  saveCrashSnapshot,
+  setLiveThumb,
+  updateGhostTab
+} from './db.js';
+
+const BOARD_URL = chrome.runtime.getURL('board.html');
+let lastCaptureMs = 0;
+
+// --- Helpers ---
+
+function isSpecialUrl(url) {
+  if (!url) return true;
+  return (
+    url.startsWith('chrome://') ||
+    url.startsWith('chrome-extension://') ||
+    url.startsWith('edge://') ||
+    url.startsWith('about:') ||
+    url.startsWith('comet://') ||
+    url.startsWith('devtools://') ||
+    url === BOARD_URL
+  );
+}
+
+function isWhitelisted(url, settings) {
+  const dom = extractDomain(url);
+  if (!dom) return false;
+  return (settings.whitelistDomains || []).some(
+    (w) => dom === w.toLowerCase() || dom.endsWith('.' + w.toLowerCase())
+  );
+}
+
+async function getActivityMap() {
+  const res = await chrome.storage.local.get('tabActivity');
+  return res.tabActivity || {};
+}
+
+async function touchTab(tabId) {
+  if (!tabId || tabId < 0) return;
+  const act = await getActivityMap();
+  act[String(tabId)] = Date.now();
+  await chrome.storage.local.set({ tabActivity: act });
+}
+
+async function updateBadge() {
+  try {
+    const tabs = await chrome.tabs.query({});
+    const count = tabs.length;
+    await chrome.action.setBadgeText({ text: count > 0 ? String(count) : '' });
+    await chrome.action.setBadgeBackgroundColor({
+      color: count > 40 ? '#d97706' : count > 18 ? '#2563eb' : '#059669'
+    });
+  } catch {}
+}
+
+/**
+ * Downscales captured JPEG DataURL into a tiny, crisp 384x216 WebP (~12-18 KB)
+ * using MV3 OffscreenCanvas (zero DOM needed!).
+ */
+async function shrinkDataUrlToWebP(dataUrl) {
+  const resp = await fetch(dataUrl);
+  const blob = await resp.blob();
+  const bitmap = await createImageBitmap(blob);
+  const targetW = 384;
+  const targetH = 216;
+  const canvas = new OffscreenCanvas(targetW, targetH);
+  const ctx = canvas.getContext('2d');
+
+  // Cover-crop (top-biased so page headers/heroes look sharp)
+  const srcRatio = bitmap.width / bitmap.height;
+  const dstRatio = targetW / targetH;
+  let sx = 0, sy = 0, sw = bitmap.width, sh = bitmap.height;
+  if (srcRatio > dstRatio) {
+    sw = bitmap.height * dstRatio;
+    sx = (bitmap.width - sw) / 2;
+  } else {
+    sh = bitmap.width / dstRatio;
+    sy = 0; // top of page!
+  }
+  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, targetW, targetH);
+  bitmap.close();
+
+  const outBlob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.72 });
+  const buf = await outBlob.arrayBuffer();
+  let bin = '';
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return `data:image/webp;base64,${btoa(bin)}`;
+}
+
+async function extractPageMeta(tabId) {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const meta =
+          document.querySelector('meta[name="description"]')?.content ||
+          document.querySelector('meta[property="og:description"]')?.content ||
+          '';
+        const bodyTxt = (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+        const excerpt = meta ? `${meta.trim()} — ${bodyTxt}` : bodyTxt;
+        return { excerpt: excerpt.slice(0, 700), scrollY: Math.round(window.scrollY || 0) };
+      }
+    });
+    return results?.[0]?.result || { excerpt: '', scrollY: 0 };
+  } catch {
+    return { excerpt: '', scrollY: 0 };
+  }
+}
+
+async function captureActiveTabPreview(tab) {
+  if (!tab || !tab.id || !tab.active || tab.discarded || isSpecialUrl(tab.url)) return null;
+  const settings = await getSettings();
+  if (!settings.captureScreenshots) return null;
+
+  // Respect Chrome's captureVisibleTab rate limit (max ~2/sec)
+  const now = Date.now();
+  if (now - lastCaptureMs < 900) return null;
+  lastCaptureMs = now;
+
+  try {
+    const raw = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 65 });
+    if (!raw) return null;
+    const webp = await shrinkDataUrlToWebP(raw);
+    const meta = await extractPageMeta(tab.id);
+    await setLiveThumb(tab.id, tab.url, webp, meta.excerpt, meta.scrollY);
+    return { screenshot: webp, ...meta };
+  } catch {
+    return null;
+  }
+}
+
+async function getTabGroupMap() {
+  const map = new Map();
+  try {
+    if (chrome.tabGroups?.query) {
+      const groups = await chrome.tabGroups.query({});
+      for (const g of groups) map.set(g.id, { title: g.title || '', color: g.color || 'grey' });
+    }
+  } catch {}
+  return map;
+}
+
+// --- Optional Local Companion Bridge (100% silent fallback when standalone!) ---
+
+async function syncTabToCompanion(record) {
+  try {
+    const settings = await getSettings();
+    if (!settings.companionEnabled || !settings.companionUrl) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 2500);
+    await fetch(`${settings.companionUrl.replace(/\/$/, '')}/api/bridge/sync-tab`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(record),
+      signal: ctrl.signal
+    });
+    clearTimeout(timer);
+  } catch {
+    // Companion not running — standalone IndexedDB mode continues seamlessly
+  }
+}
+
+// --- Core Freeze / Thaw / Context-Swap Operations ---
+
+async function freezeSingleTab(tab, workspaceId = '', workspaceName = '', closeAfter = true) {
+  if (!tab || isSpecialUrl(tab.url)) return null;
+
+  let cached = await getLiveThumb(tab.id);
+  if (tab.active && (!cached || cached.url !== tab.url)) {
+    const fresh = await captureActiveTabPreview(tab);
+    if (fresh) cached = fresh;
+  }
+  const groupMap = await getTabGroupMap();
+  const grp = tab.groupId && tab.groupId !== -1 ? groupMap.get(tab.groupId) : null;
+
+  const saved = await putGhostTab({
+    url: tab.url,
+    title: tab.title,
+    favIconUrl: tab.favIconUrl || '',
+    screenshot: cached?.screenshot || '',
+    excerpt: cached?.excerpt || '',
+    scrollY: cached?.scrollY || 0,
+    workspaceId,
+    workspaceName,
+    groupTitle: grp?.title || '',
+    groupColor: grp?.color || '',
+    pinned: !!tab.pinned
+  });
+
+  syncTabToCompanion(saved);
+
+  if (closeAfter && tab.id) {
+    try {
+      await chrome.tabs.remove(tab.id);
+      await deleteLiveThumb(tab.id);
+    } catch {}
+  }
+  await updateBadge();
+  return saved;
+}
+
+function makeWorkspaceName(tabs, prefix = 'Fenster') {
+  const counts = {};
+  for (const t of tabs) {
+    const d = extractDomain(t.url);
+    if (d) counts[d] = (counts[d] || 0) + 1;
+  }
+  const top = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2)
+    .map(([k]) => k)
+    .join(', ');
+  const d = new Date();
+  const ts = `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return `${prefix} · ${top || 'Mix'} (${ts})`;
+}
+
+async function freezeWindow(windowId, customName = '', closeAfter = true) {
+  const tabs = await chrome.tabs.query({ windowId });
+  const eligible = tabs.filter((t) => !isSpecialUrl(t.url));
+  if (!eligible.length) return { saved: 0, workspace: null };
+
+  const wsId = makeId('ws');
+  const wsName = customName.trim() || makeWorkspaceName(eligible);
+  const groupMap = await getTabGroupMap();
+  const liveThumbs = await getAllLiveThumbsMap();
+
+  // Capture active tab of this window right before freezing
+  const activeTab = eligible.find((t) => t.active);
+  if (activeTab) {
+    const fresh = await captureActiveTabPreview(activeTab);
+    if (fresh) liveThumbs.set(activeTab.id, { ...fresh, url: activeTab.url });
+  }
+
+  let savedCount = 0;
+  for (const t of eligible) {
+    const cached = liveThumbs.get(t.id);
+    const grp = t.groupId && t.groupId !== -1 ? groupMap.get(t.groupId) : null;
+    const savedRec = await putGhostTab({
+      url: t.url,
+      title: t.title,
+      favIconUrl: t.favIconUrl || '',
+      screenshot: cached && cached.url === t.url ? cached.screenshot : '',
+      excerpt: cached && cached.url === t.url ? cached.excerpt : '',
+      scrollY: cached && cached.url === t.url ? cached.scrollY : 0,
+      workspaceId: wsId,
+      workspaceName: wsName,
+      groupTitle: grp?.title || '',
+      groupColor: grp?.color || '',
+      pinned: !!t.pinned
+    });
+    syncTabToCompanion(savedRec);
+    savedCount++;
+  }
+
+  const ws = await putWorkspace({ id: wsId, name: wsName, tabCount: savedCount, createdAt: Date.now() });
+
+  if (closeAfter) {
+    const hasBoard = tabs.some((t) => t.url === BOARD_URL);
+    if (hasBoard) {
+      // Close only non-board tabs so board stays visible!
+      const ids = eligible.map((t) => t.id).filter(Boolean);
+      if (ids.length) await chrome.tabs.remove(ids);
+    } else {
+      try {
+        await chrome.windows.remove(windowId);
+      } catch {
+        const ids = eligible.map((t) => t.id).filter(Boolean);
+        if (ids.length) await chrome.tabs.remove(ids);
+      }
+    }
+    for (const t of eligible) await deleteLiveThumb(t.id);
+  }
+  await updateBadge();
+  return { saved: savedCount, workspace: ws };
+}
+
+async function freezeInactiveWindows() {
+  const currentWin = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+  const allWins = await chrome.windows.getAll({ windowTypes: ['normal'] });
+  let totalSaved = 0;
+  let windowsClosed = 0;
+  for (const w of allWins) {
+    if (currentWin && w.id === currentWin.id) continue;
+    const res = await freezeWindow(w.id, '', true);
+    if (res.saved > 0) {
+      totalSaved += res.saved;
+      windowsClosed++;
+    }
+  }
+  return { saved: totalSaved, windowsClosed };
+}
+
+async function thawGhostTab(id, openInNewWindow = false) {
+  const item = await getGhostTab(id);
+  if (!item) return { ok: false, error: 'Nicht gefunden' };
+
+  let createdTab;
+  if (openInNewWindow) {
+    const win = await chrome.windows.create({ url: item.url, focused: true });
+    createdTab = win.tabs?.[0];
+  } else {
+    createdTab = await chrome.tabs.create({ url: item.url, active: true });
+  }
+  await updateGhostTab(id, { lastOpenedAt: Date.now(), visitCount: (item.visitCount || 1) + 1 });
+
+  // Restore saved scroll position once loaded!
+  if (createdTab?.id && item.scrollY > 50) {
+    const targetTabId = createdTab.id;
+    const targetY = item.scrollY;
+    const listener = (tid, info) => {
+      if (tid === targetTabId && info.status === 'complete') {
+        chrome.tabs.onUpdated.removeListener(listener);
+        chrome.scripting
+          .executeScript({ target: { tabId: targetTabId }, func: (y) => window.scrollTo(0, y), args: [targetY] })
+          .catch(() => {});
+      }
+    };
+    chrome.tabs.onUpdated.addListener(listener);
+    setTimeout(() => chrome.tabs.onUpdated.removeListener(listener), 15000);
+  }
+
+  return { ok: true, tabId: createdTab?.id };
+}
+
+async function contextSwapWorkspace(workspaceId, freezeCurrent = true) {
+  const all = await getAllGhostTabs();
+  const items = all.filter((t) => t.workspaceId === workspaceId);
+  if (!items.length) return { ok: false, error: 'Workspace hat keine Tabs' };
+
+  if (freezeCurrent) {
+    const curWin = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+    if (curWin?.id) await freezeWindow(curWin.id, '', true);
+  }
+
+  // Open new window and recreate Chrome Tab Groups!
+  const first = items[0];
+  const win = await chrome.windows.create({ url: first.url, focused: true });
+  const created = [{ tab: win.tabs?.[0], item: first }];
+  for (const it of items.slice(1, 60)) {
+    const t = await chrome.tabs.create({ windowId: win.id, url: it.url, active: false, pinned: !!it.pinned });
+    created.push({ tab: t, item: it });
+  }
+
+  // Recreate tab groups if present
+  if (chrome.tabs.group && chrome.tabGroups?.update) {
+    const byGroup = new Map();
+    for (const pair of created) {
+      if (pair.tab?.id && pair.item.groupTitle) {
+        const key = `${pair.item.groupTitle}::${pair.item.groupColor || 'blue'}`;
+        if (!byGroup.has(key)) byGroup.set(key, { title: pair.item.groupTitle, color: pair.item.groupColor || 'blue', ids: [] });
+        byGroup.get(key).ids.push(pair.tab.id);
+      }
+    }
+    for (const g of byGroup.values()) {
+      try {
+        const gid = await chrome.tabs.group({ tabIds: g.ids, createProperties: { windowId: win.id } });
+        await chrome.tabGroups.update(gid, { title: g.title, color: g.color });
+      } catch {}
+    }
+  }
+
+  await updateBadge();
+  return { ok: true, opened: created.length };
+}
+
+async function deduplicateOpenTabs() {
+  const tabs = await chrome.tabs.query({});
+  const seen = new Map();
+  const toClose = [];
+  // Keep active / pinned tabs first
+  const sorted = [...tabs].sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0) || (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+  for (const t of sorted) {
+    if (isSpecialUrl(t.url)) continue;
+    const norm = t.url.replace(/#.*$/, '');
+    if (seen.has(norm)) {
+      toClose.push(t.id);
+    } else {
+      seen.set(norm, t.id);
+    }
+  }
+  if (toClose.length) await chrome.tabs.remove(toClose);
+  await updateBadge();
+  return { closed: toClose.length };
+}
+
+async function discardAllInactiveTabs() {
+  const settings = await getSettings();
+  const tabs = await chrome.tabs.query({});
+  let discarded = 0;
+  for (const t of tabs) {
+    if (t.active || t.discarded || isSpecialUrl(t.url)) continue;
+    if (settings.keepPinned && t.pinned) continue;
+    if (settings.keepAudible && t.audible) continue;
+    if (isWhitelisted(t.url, settings)) continue;
+    try {
+      await chrome.tabs.discard(t.id);
+      discarded++;
+    } catch {}
+  }
+  return { discarded };
+}
+
+async function openOrFocusBoard() {
+  const existing = await chrome.tabs.query({ url: BOARD_URL + '*' });
+  if (existing.length > 0) {
+    const t = existing[0];
+    await chrome.windows.update(t.windowId, { focused: true });
+    await chrome.tabs.update(t.id, { active: true });
+  } else {
+    await chrome.tabs.create({ url: BOARD_URL, active: true });
+  }
+}
+
+// --- 2-Stage RAM Guard Alarm Ticker (runs every 1 minute) ---
+
+async function runRamGuardTick() {
+  const settings = await getSettings();
+  const tabs = await chrome.tabs.query({});
+  const act = await getActivityMap();
+  const now = Date.now();
+  const liveIds = new Set();
+
+  for (const t of tabs) {
+    liveIds.add(String(t.id));
+    if (!act[String(t.id)] || t.active) act[String(t.id)] = now;
+  }
+  for (const k of Object.keys(act)) {
+    if (!liveIds.has(k)) delete act[k];
+  }
+  await chrome.storage.local.set({ tabActivity: act });
+
+  const discardMs = Math.max(2, settings.softDiscardMinutes || 15) * 60_000;
+  const freezeMs = Math.max(5, settings.autoFreezeMinutes || 45) * 60_000;
+
+  for (const t of tabs) {
+    if (t.active || isSpecialUrl(t.url)) continue;
+    if (settings.keepPinned && t.pinned) continue;
+    if (settings.keepAudible && t.audible) continue;
+    if (isWhitelisted(t.url, settings)) continue;
+
+    const idle = now - (act[String(t.id)] || now);
+
+    // Stage 2: Ghost-Freeze (only when enabled)
+    if (settings.autoFreezeEnabled && idle >= freezeMs) {
+      await freezeSingleTab(t, '', `Auto-Freeze (${new Date().toLocaleDateString('de-DE')})`, true);
+      continue;
+    }
+
+    // Stage 1: Native Soft-Sleep via chrome.tabs.discard (0 MB RAM, keeps tab visible!)
+    if (settings.softDiscardEnabled && !t.discarded && idle >= discardMs) {
+      try {
+        await chrome.tabs.discard(t.id);
+      } catch {}
+    }
+  }
+  await updateBadge();
+}
+
+async function runCrashSnapshotTick() {
+  const wins = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
+  const data = wins
+    .map((w) => ({
+      tabs: (w.tabs || [])
+        .filter((t) => !isSpecialUrl(t.url))
+        .map((t) => ({ url: t.url, title: t.title || '', pinned: !!t.pinned }))
+    }))
+    .filter((w) => w.tabs.length > 0);
+  if (data.length > 0) await saveCrashSnapshot(data);
+}
+
+// --- Event Listeners ---
+
+chrome.runtime.onInstalled.addListener(async () => {
+  chrome.alarms.create('ramGuardTick', { periodInMinutes: 1 });
+  chrome.alarms.create('crashSnapshotTick', { periodInMinutes: 10 });
+  await updateBadge();
+});
+
+chrome.runtime.onStartup.addListener(async () => {
+  chrome.alarms.create('ramGuardTick', { periodInMinutes: 1 });
+  chrome.alarms.create('crashSnapshotTick', { periodInMinutes: 10 });
+  await updateBadge();
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'ramGuardTick') runRamGuardTick();
+  else if (alarm.name === 'crashSnapshotTick') runCrashSnapshotTick();
+});
+
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  await touchTab(tabId);
+  setTimeout(async () => {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      await captureActiveTabPreview(tab);
+    } catch {}
+  }, 600);
+});
+
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status === 'complete' && tab.active) {
+    await touchTab(tabId);
+    setTimeout(() => captureActiveTabPreview(tab), 800);
+  }
+});
+
+chrome.tabs.onCreated.addListener(() => updateBadge());
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  await deleteLiveThumb(tabId);
+  await updateBadge();
+});
+
+// Keyboard commands
+chrome.commands.onCommand.addListener(async (cmd) => {
+  if (cmd === 'open-board') {
+    await openOrFocusBoard();
+  } else if (cmd === 'freeze-current') {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab) await freezeSingleTab(tab, '', 'Schnell-Freeze', true);
+  } else if (cmd === 'freeze-inactive') {
+    await freezeInactiveWindows();
+  }
+});
+
+// Omnibox (`gt <suchbegriff>` directly in Chrome address bar!)
+chrome.omnibox.onInputChanged.addListener(async (text, suggest) => {
+  const q = text.trim().toLowerCase();
+  if (!q) return;
+  const [live, ghosts] = await Promise.all([chrome.tabs.query({}), getAllGhostTabs()]);
+  const out = [];
+  const escXml = (s) => String(s || '').replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
+
+  for (const t of live) {
+    if (isSpecialUrl(t.url)) continue;
+    if ((`${t.title} ${t.url}`).toLowerCase().includes(q)) {
+      out.push({
+        content: `live:${t.windowId}:${t.id}`,
+        description: `⚡ LIVE: ${escXml(t.title)} — <url>${escXml(extractDomain(t.url))}</url>`
+      });
+      if (out.length >= 4) break;
+    }
+  }
+  for (const g of ghosts) {
+    if ((`${g.title} ${g.url} ${g.excerpt} ${g.notes} ${(g.tags || []).join(' ')}`).toLowerCase().includes(q)) {
+      out.push({
+        content: `ghost:${g.id}`,
+        description: `👻 GHOST: ${escXml(g.title)} — <dim>${escXml(g.domain)}</dim>`
+      });
+      if (out.length >= 9) break;
+    }
+  }
+  suggest(out);
+});
+
+chrome.omnibox.onInputEntered.addListener(async (text) => {
+  if (text.startsWith('live:')) {
+    const [, wid, tid] = text.split(':');
+    await chrome.windows.update(Number(wid), { focused: true });
+    await chrome.tabs.update(Number(tid), { active: true });
+  } else if (text.startsWith('ghost:')) {
+    await thawGhostTab(text.slice(6), false);
+  } else {
+    await chrome.tabs.create({ url: `${BOARD_URL}?q=${encodeURIComponent(text)}` });
+  }
+});
+
+// Message Router for Popup / Board / Side Panel
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  (async () => {
+    try {
+      switch (msg.type) {
+        case 'OPEN_BOARD':
+          await openOrFocusBoard();
+          return { ok: true };
+        case 'FREEZE_CURRENT_TAB': {
+          const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+          const saved = tab ? await freezeSingleTab(tab, msg.workspaceId || '', msg.workspaceName || 'Geparkt', true) : null;
+          return { ok: !!saved, saved };
+        }
+        case 'FREEZE_TAB_ID': {
+          const tab = await chrome.tabs.get(msg.tabId);
+          const saved = await freezeSingleTab(tab, msg.workspaceId || '', msg.workspaceName || 'Geparkt', msg.closeAfter !== false);
+          return { ok: !!saved, saved };
+        }
+        case 'FREEZE_WINDOW':
+          return { ok: true, ...(await freezeWindow(msg.windowId, msg.name || '', msg.closeAfter !== false)) };
+        case 'FREEZE_INACTIVE_WINDOWS':
+          return { ok: true, ...(await freezeInactiveWindows()) };
+        case 'SNAPSHOT_ALL_WINDOWS': {
+          const wins = await chrome.windows.getAll({ windowTypes: ['normal'] });
+          let saved = 0;
+          for (const w of wins) {
+            const r = await freezeWindow(w.id, '', false);
+            saved += r.saved;
+          }
+          return { ok: true, saved, windows: wins.length };
+        }
+        case 'THAW_TAB':
+          return await thawGhostTab(msg.id, !!msg.newWindow);
+        case 'CONTEXT_SWAP':
+          return await contextSwapWorkspace(msg.workspaceId, msg.freezeCurrent !== false);
+        case 'DEDUP_TABS':
+          return { ok: true, ...(await deduplicateOpenTabs()) };
+        case 'DISCARD_INACTIVE':
+          return { ok: true, ...(await discardAllInactiveTabs()) };
+        case 'RESTORE_SNAPSHOT': {
+          const snap = msg.snapshot;
+          let opened = 0;
+          for (const w of snap.windows || []) {
+            if (!w.tabs?.length) continue;
+            const win = await chrome.windows.create({ url: w.tabs[0].url, focused: false });
+            opened++;
+            for (const t of w.tabs.slice(1, 50)) {
+              await chrome.tabs.create({ windowId: win.id, url: t.url, active: false, pinned: !!t.pinned });
+              opened++;
+            }
+          }
+          return { ok: true, opened };
+        }
+        default:
+          return { ok: false, error: 'Unknown message type' };
+      }
+    } catch (e) {
+      return { ok: false, error: String(e?.message || e) };
+    }
+  })().then(sendResponse);
+  return true;
+});

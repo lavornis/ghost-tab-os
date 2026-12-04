@@ -1,0 +1,66 @@
+{
+  "manifest_version": 3,
+  "name": "Ghost-Tab OS — Visual Zero-RAM Tab Manager",
+  "short_name": "Ghost-Tab OS",
+  "version": "1.1.0",
+  "description": "Behalte 1.000+ Tabs mit echten Seiten-Vorschaubildern, 2-Stufen-RAM-Schutz (Discard + Auto-Freeze), Workspaces, Context-Swap & Side Panel — 100 % lokal, kostenlos, ohne Account.",
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "storage",
+    "alarms",
+    "sidePanel",
+    "scripting",
+    "unlimitedStorage"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Ghost-Tab OS",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "board.html?mode=sidepanel"
+  },
+  "omnibox": {
+    "keyword": "gt"
+  },
+  "commands": {
+    "open-board": {
+      "suggested_key": {
+        "default": "Alt+Shift+G",
+        "mac": "Alt+Shift+G"
+      },
+      "description": "Ghost-Tab Visual Board öffnen"
+    },
+    "freeze-current": {
+      "suggested_key": {
+        "default": "Alt+Shift+F",
+        "mac": "Alt+Shift+F"
+      },
+      "description": "Aktuellen Tab sofort mit Screenshot einfrieren"
+    },
+    "freeze-inactive": {
+      "suggested_key": {
+        "default": "Alt+Shift+X",
+        "mac": "Alt+Shift+X"
+      },
+      "description": "Alle inaktiven Fenster einfrieren & RAM freigeben"
+    }
+  }
+}

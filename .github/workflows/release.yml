@@ -1,0 +1,95 @@
+name: Release Multi-OS Binaries & Extension
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-package-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Sync & verify docs and manifest version
+        run: python3 scripts/sync_docs.py --check
+      - name: Validate Extension JS syntax & MV3 CSP
+        run: |
+          for f in extension/*.js; do
+            node --input-type=module --check < "$f"
+          done
+          ! grep -nE "onclick=|onchange=|oninput=" extension/*.html
+      - name: Package Chrome Extension ZIP
+        run: |
+          VER=$(cat VERSION | tr -d '[:space:]')
+          mkdir -p dist
+          (cd extension && zip -rq "../dist/ghost-tab-os-extension-v${VER}.zip" . -x "*.DS_Store")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-zip
+          path: dist/*.zip
+
+  build-companion:
+    needs: verify-and-package-extension
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            artifact: ghost-tab-companion-macos-arm64
+          - os: windows-latest
+            artifact: ghost-tab-companion-windows-x64.exe
+          - os: ubuntu-latest
+            artifact: ghost-tab-companion-linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller & Pillow
+        run: pip install pyinstaller pillow
+      - name: Build single-file Companion binary
+        shell: bash
+        run: |
+          NAME="${{ matrix.artifact }}"
+          BASE="${NAME%.exe}"
+          SEP=$(python -c "import os; print(os.pathsep)")
+          pyinstaller --onefile --name "$BASE" \
+            --paths companion \
+            --add-data "companion/ui.html${SEP}." \
+            --add-data "VERSION${SEP}." \
+            companion/cli.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}
+
+  publish-release:
+    needs: [verify-and-package-extension, build-companion]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

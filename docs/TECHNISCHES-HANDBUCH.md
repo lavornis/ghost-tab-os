@@ -1,0 +1,205 @@
+# Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
+
+<!-- AUTO:VERSION_BADGE:START -->
+> **Aktuelle Version:** `v1.1.0` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+<!-- AUTO:VERSION_BADGE:END -->
+
+Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
+
+---
+
+## 1. Systemarchitektur (Progressive 2-Layer-Modell)
+
+Ghost-Tab OS trennt **Tab-Präsenz** (visueller Index + Metadaten + Screenshots) strikt von **Tab-Ausführung** (Chromium-Renderer-Prozesse). Die Architektur ist zweischichtig aufgebaut, sodass Schicht 1 völlig eigenständig läuft und Schicht 2 nahtlos OS-tiefe Fähigkeiten zuschaltet:
+
+```
+┌────────────────────────────────────────────────────────────────────┐
+│ LAYER 1: Chrome Extension (Manifest V3 — extension/)               │
+│ • Service Worker (background.js): Event-Hooks, 2-Stufen RAM-Guard  │
+│ • Screenshot Pipeline: captureVisibleTab -> OffscreenCanvas WebP   │
+│ • Storage: IndexedDB (tabs, workspaces, snapshots, liveThumbs)     │
+│ • UI: board.html (Fullscreen + Side Panel), popup.html, Omnibox    │
+└───────────────────────────┬────────────────────────────────────────┘
+                            │ Optionale Bridge (auto-detected):
+                            │ 1) Loopback HTTP (127.0.0.1:4884, CORS-locked)
+                            │ 2) Chrome Native Messaging (stdio length-prefixed JSON)
+                            ▼
+┌────────────────────────────────────────────────────────────────────┐
+│ LAYER 2: Cross-Platform Companion (companion/ — Mac/Win/Linux)     │
+│ • Vault Engine (vault.py): SQLite WAL + FTS5 (unicode61 + BM25)    │
+│ • HTTP/Bridge Server (server.py): UI + JSON API + Thumbnail Cache  │
+│ • Native Messaging Host (native_host.py): com.ghosttab.companion   │
+│ • Obsidian Sync (obsidian_sync.py): YAML Frontmatter + MOC Index   │
+│ • MCP Server (mcp_server.py): JSON-RPC 2.0 stdio für KI-Agenten    │
+│ • Chromium Maintenance: Smart-Hybrid Bookmark-Slimmer + Favicons   │
+│ • Installer & Updater (installer.py): OS-Autostart + SHA256 Update │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+### Plattform-Matrix
+
+| Komponente | macOS (`arm64` / `x64`) | Windows (`x64`) | Linux (`x64` / `arm64`) |
+|---|---|---|---|
+| MV3 Extension | Chrome, Comet, Brave, Edge, Arc, Vivaldi | Chrome, Brave, Edge, Vivaldi | Chrome, Chromium, Brave, Edge |
+| Companion Binary | PyInstaller onefile (`macos-arm64/x64`) | PyInstaller onefile (`windows-x64.exe`) | PyInstaller onefile (`linux-x64`) |
+| Autostart | `~/Library/LaunchAgents/com.ghosttab.companion.plist` | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | `~/.config/systemd/user/ghost-tab-os.service` |
+| Native Messaging | `~/Library/Application Support/*/NativeMessagingHosts/` | `HKCU\Software\*\NativeMessagingHosts\` | `~/.config/*/NativeMessagingHosts/` |
+| Launcher Adapter | Raycast (`launchers/macos-raycast/`) | PowerShell / Flow Launcher (`launchers/windows/`) | Rofi / Wofi / dmenu (`launchers/linux/`) |
+
+---
+
+## 2. Datenmodelle & Speicher-Interna
+
+### 2.1 Extension IndexedDB (`ghost_tab_os_v1`)
+Definiert in [extension/db.js](../extension/db.js), geschützt durch `unlimitedStorage`:
+- **`tabs`**: `{ id, url, title, domain, favIconUrl, screenshot (data:image/webp;base64,...), excerpt, notes, scrollY, workspaceId, workspaceName, groupTitle, groupColor, tags[], pinned, createdAt, frozenAt, lastOpenedAt, visitCount }` — Indizes: `url`, `domain`, `workspaceId`, `frozenAt`. URL-Deduplizierung bei `putGhostTab()`.
+- **`workspaces`**: `{ id, name, tabCount, createdAt }` — dient als Container für 1-Klick-Context-Swap und Drag-&-Drop.
+- **`snapshots`**: Rollierende 12 Voll-Snapshots aller offenen Fenster (alle 10 Min via `chrome.alarms`).
+- **`liveThumbs`**: Temporärer Screenshot-Cache pro `tabId`, damit auch Hintergrund-Tabs beim späteren Einfrieren ihr letztes echtes Vorschaubild besitzen.
+
+### 2.2 Companion SQLite-FTS5 Vault (`~/.tab-os/vault.db`)
+Definiert in [companion/vault.py](../companion/vault.py) mit `PRAGMA journal_mode=WAL`, `synchronous=NORMAL`, `temp_store=MEMORY`, `cache_size=-32000`:
+- **`items`**: Vereinheitlichter Speicher für `ghost_tab`, `bookmark` und `archive` inkl. `url_hash` (SHA256[:32], `UNIQUE`), `folder`, `session_id`, `thumb` (Dateiname in `~/.tab-os/thumbs/`), `excerpt`, `notes`, `tags`, `pinned`, `status`.
+- **`sessions`**: Gespeicherte Fenster-/Workspace-Snapshots für Context-Swap.
+- **`items_fts` (FTS5)**: External-Content-Virtual-Table (`tokenize='unicode61 remove_diacritics 2'`) über `title`, `url`, `domain`, `folder`, `tags`, `excerpt` mit Trigger-Sync (`items_ai`, `items_ad`, `items_au`).
+- **Ranking:** `bm25(items_fts, 10.0, 2.0, 5.0, 4.0, 6.0, 3.0)` mit Priorisierung aktiver `ghost_tab`-Treffer vor historischen Bookmarks. Typische Suchlatenz über ~180.000 Datensätze: **4–12 ms**.
+- **URL-Unwrapper (`unwrap_url`):** Entpackt beim Bookmark-Import automatisch verschachtelte Legacy-Suspender-URLs (`chrome-extension://.../suspend.html`, `park.html`, uBlock `document-blocked.html`) und entfernt eingebettete Base64-Favicons.
+
+---
+
+## 3. Screenshot-Pipeline & 2-Stufen-RAM-Guard (MV3)
+
+### 3.1 Screenshot-Erfassung (`extension/background.js`)
+1. Event-Trigger: `chrome.tabs.onActivated` (+600 ms Debounce) und `chrome.tabs.onUpdated` (`status === 'complete'`, +800 ms), Rate-Limit min. 900 ms zwischen Aufrufen (vermeidet `MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND`).
+2. `chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 65 })` → `OffscreenCanvas(384, 216)` mit top-biased Cover-Crop → `convertToBlob({ type: 'image/webp', quality: 0.72 })` (~12–18 KB/Tab).
+3. Parallele Extraktion von `<meta description>`, ersten 600 Zeichen `document.body.innerText` und `window.scrollY` via `chrome.scripting.executeScript`.
+4. Beim Thaw (`thawGhostTab`): `onUpdated`-Listener stellt `window.scrollTo(0, scrollY)` nach dem Laden wieder her.
+
+### 3.2 2-Stufen-RAM-Schutz (`chrome.alarms`, 1-Minuten-Takt)
+- **Stufe 1 (`softDiscardEnabled`, Default 15 Min):** Ruft natives `chrome.tabs.discard(tabId)` auf → 0 MB Renderer-RAM, Tab bleibt ohne URL-Umschreibung in der Tab-Leiste.
+- **Stufe 2 (`autoFreezeEnabled`, Default 45 Min):** Speichert Tab inkl. Screenshot, Excerpt, `scrollY` und Chrome-Tab-Gruppe (`chrome.tabGroups.get`) in IndexedDB, synct asynchron zur Companion-Bridge und schließt den Tab.
+- **Schutzregeln:** Aktiver Tab, `pinned` (`keepPinned`), `audible` (`keepAudible`), interne Browser-URLs und `whitelistDomains` werden niemals verworfen oder geschlossen.
+
+---
+
+## 4. Schnittstellen-Referenz (Auto-Synchronisiert)
+
+### 4.1 Tastenkürzel & Omnibox
+<!-- AUTO:SHORTCUTS:START -->
+| Tastenkürzel | Funktion |
+|---|---|
+| `Alt+Shift+G` | Ghost-Tab Visual Board öffnen |
+| `Alt+Shift+F` | Aktuellen Tab sofort mit Screenshot einfrieren |
+| `Alt+Shift+X` | Alle inaktiven Fenster einfrieren & RAM freigeben |
+| `gt <suchbegriff>` *(Adressleiste)* | Blitzsuche über Live-Tabs & Ghost-Tabs |
+<!-- AUTO:SHORTCUTS:END -->
+
+### 4.2 Companion HTTP & Bridge API (`http://127.0.0.1:4884`)
+CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1` und `http://localhost` begrenzt.
+
+<!-- AUTO:HTTP_API:START -->
+| Methode | Endpoint | Beschreibung |
+|---|---|---|
+| `GET` | `/api/bridge/check-update` | GitHub-Releases Auto-Update-Prüfung (6 h Cache) |
+| `GET` | `/api/bridge/status` | Status & Version für die Chrome-Extension-Bridge |
+| `GET` | `/api/clusters` | Domain-Cluster mit Vorschau-Items |
+| `GET` | `/api/favicon` | Gecachtes 32×32 PNG-Favicon (`domain`) |
+| `GET` | `/api/folders` | Hierarchischer Bookmark-Ordnerbaum (`prefix`, `limit`) |
+| `GET` | `/api/health` | Health-Check & Companion-Version |
+| `GET` | `/api/live` | Aktuelle Live-Tabs & Browser-Telemetrie |
+| `GET` | `/api/overview` | Vault-Statistiken, Comet-Telemetrie & Konfiguration |
+| `GET` | `/api/search` | SQLite-FTS5 Volltextsuche (`q`, `kind`, `domain`, `folder`, `tag`, `limit`) |
+| `POST` | `/api/backfill-thumbs` | Lädt fehlende 16:9-Vorschaubilder im Hintergrund nach |
+| `POST` | `/api/bridge/obsidian-sync` | Schreibt Markdown-Tab-Digest direkt in den Obsidian-Vault |
+| `POST` | `/api/bridge/sync-tab` | Nimmt eingefrorene Tabs inkl. WebP-Screenshot aus der Extension entgegen |
+| `POST` | `/api/bridge/update` | Startet Self-Update über GitHub Releases / Git |
+| `POST` | `/api/config` | Aktualisiert Companion-Einstellungen (`config.json`) |
+| `POST` | `/api/context-swap` | Tauscht aktives Fenster gegen gespeicherte Session |
+| `POST` | `/api/focus` | Fokussiert einen Live-Tab |
+| `POST` | `/api/freeze-all` | Friert alle offenen Fenster ein |
+| `POST` | `/api/freeze-inactive` | Friert alle inaktiven Fenster ein & schließt sie |
+| `POST` | `/api/freeze-tab` | Friert einen einzelnen Tab ein |
+| `POST` | `/api/freeze-window` | Friert ein bestimmtes Fenster als Workspace-Session ein |
+| `POST` | `/api/item-action` | Pin / Archive / Trash auf einem Item |
+| `POST` | `/api/open-url` | Öffnet eine beliebige URL im Browser |
+| `POST` | `/api/slim-bookmarks` | Smart-Hybrid-Slimmer für Chromium-Bookmarks |
+| `POST` | `/api/snapshot-all` | Nicht-destruktiver Snapshot aller offenen Fenster |
+| `POST` | `/api/thaw` | Taut einen Ghost-Tab oder Bookmark im Browser auf |
+<!-- AUTO:HTTP_API:END -->
+
+### 4.3 CLI-Befehle (`tabos` / `ghost-tab-companion`)
+<!-- AUTO:CLI_COMMANDS:START -->
+| CLI-Befehl | Beschreibung |
+|---|---|
+| `tabos stats` | Show vault & Comet telemetry stats |
+| `tabos open` | Open the Spatial Tab Canvas in browser |
+| `tabos live` | List all currently open Comet tabs |
+| `tabos search` | Instant FTS5 search over ghost tabs & bookmarks |
+| `tabos snapshot` | Non-destructive snapshot of all open Comet tabs |
+| `tabos freeze-inactive` | Freeze & close all Comet windows except Window 1 |
+| `tabos freeze-all` | Freeze & close ALL Comet windows |
+| `tabos freeze-window` | Freeze & close a specific Comet window |
+| `tabos thaw` | Open a frozen item by ID in Comet |
+| `tabos swap` | Context-swap current Comet window with a saved session ID |
+| `tabos import-bookmarks` | Migrate Comet Bookmarks JSON into Ghost-Tab OS vault |
+| `tabos slim-comet-bookmarks` | Backup & shrink Comet's 163MB Bookmarks file to <2KB |
+| `tabos rebuild-favicons` | Fetch & rebuild all missing Comet bookmark favicons cleanly |
+| `tabos serve` | Run the local HTTP Companion server (127.0.0.1:4884) |
+| `tabos mcp` | Run the built-in MCP JSON-RPC stdio server for AI agents |
+| `tabos native-host` | Run as Chrome Native Messaging host (stdio) |
+| `tabos obsidian-sync` | Export recent Ghost-Tabs to Obsidian Markdown digest |
+| `tabos install-companion` | Install autostart + Chrome Native Messaging (macOS/Win/Linux) |
+| `tabos update` | Check & apply Ghost-Tab OS update from GitHub Releases |
+| `tabos version` | Print Ghost-Tab OS version |
+| `tabos reaper` | Toggle or run auto-reaper |
+<!-- AUTO:CLI_COMMANDS:END -->
+
+### 4.4 Eingebauter MCP-Server (`tabos mcp` — JSON-RPC 2.0 over stdio)
+Protokollversion `2024-11-05`. Direkt einbindbar in Claude Desktop, Cursor, Antigravity oder Hermes:
+
+```json
+{
+  "mcpServers": {
+    "ghost-tab-os": {
+      "command": "tabos",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+<!-- AUTO:MCP_TOOLS:START -->
+| MCP-Tool | Zweck |
+|---|---|
+| `ghost_tab_search` | Search Ghost-Tabs and Bookmarks in the local SQLite-FTS5 vault (<15ms). Returns title, URL, domain, folder, excerpt, and notes. |
+| `ghost_tab_stats` | Full-text search query (title, domain, folder, or page content) |
+| `ghost_tab_list_sessions` | Return vault statistics: ghost tab count, bookmark count, saved sessions, top domains, and DB size. |
+| `ghost_tab_browse_folder` | List saved frozen browser window sessions (workspaces) with tab counts and timestamps. |
+| `ghost_tab_export_obsidian` | Browse bookmark folder hierarchy (subfolders and direct bookmarks) starting from an optional folder prefix. |
+<!-- AUTO:MCP_TOOLS:END -->
+
+### 4.5 Chrome Native Messaging (`com.ghosttab.companion`)
+Implementiert in [companion/native_host.py](../companion/native_host.py) nach Chromes offiziellem 4-Byte-uint32-Little-Endian-Framing. Unterstützte Actions: `ping`, `sync_tab`, `search`, `obsidian_sync`. Registrierung auf allen 3 OS erfolgt über `tabos install-companion --extension-id <ID>`.
+
+---
+
+## 5. Sicherheits- & Datenschutzmodell
+
+- **100 % Local-First:** Keine Telemetrie, kein Cloud-Konto, keine externen API-Keys erforderlich.
+- **Loopback-Only Binding:** Der HTTP-Server bindet ausschließlich auf `127.0.0.1` (nicht `0.0.0.0`) und prüft `Origin` gegen lokale/Extension-Präfixe.
+- **Strict MV3 CSP:** Zero Inline-Scripts, zero `eval()`, zero Remote-Code-Execution — vollständig konform mit den Chrome-Web-Store-Richtlinien.
+- **Sichere Migrationen:** Sowohl der Smart-Hybrid Bookmark-Slimmer als auch der Favicon-Rebuilder erstellen vor jeder Modifikation an Chromium-Profil-Dateien vollständige Backups unter `~/.tab-os/backups/`.
+- **Integritätsgeprüfte Auto-Updates:** `installer.py` verifiziert heruntergeladene Release-Binaries gegen `SHA256SUMS.txt` aus dem GitHub Release vor dem atomaren Ersetzen.
+
+---
+
+## 6. CI/CD, Multi-OS-Builds & Dynamisches Auto-Doc-Sync
+
+Das Repository nutzt eine **Single-Source-of-Truth-Pipeline**:
+1. **`VERSION`** hält die zentrale SemVer-Version.
+2. **`python3 scripts/sync_docs.py`** liest `VERSION`, `extension/manifest.json`, `companion/server.py`, `companion/cli.py` und `companion/mcp_server.py` aus und aktualisiert alle `<!-- AUTO:* -->`-Blöcke in `README.md`, `ANLEITUNG-FUER-DUMMIES.md` und `TECHNISCHES-HANDBUCH.md` sowie das `version`-Feld in `manifest.json`.
+3. **`.github/workflows/docs-sync.yml`** führt bei jedem Push auf `main` `scripts/sync_docs.py` automatisch aus, validiert Python/JS-Syntax & MV3-CSP und committet aktualisierte Docs bei Bedarf zurück.
+4. **`.github/workflows/release.yml`** baut bei jedem Git-Tag `v*.*.*` vollautomatisch:
+   - PyInstaller `--onefile` Standalone-Binaries für **macOS arm64**, **macOS x64**, **Windows x64** und **Linux x64**
+   - Chrome-Web-Store-Paket `ghost-tab-os-extension-vX.Y.Z.zip`
+   - `SHA256SUMS.txt` + GitHub Release (dient direkt als Auto-Update-Endpunkt für alle Clients!).
