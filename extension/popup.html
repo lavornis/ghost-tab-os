@@ -63,30 +63,33 @@
 <body>
   <div class="head">
     <div class="brand"><span class="brand-ico">⚡</span><span>Ghost-Tab OS</span></div>
-    <span class="hint">gt + Tab in Adressleiste</span>
+    <div style="display:flex;align-items:center;gap:6px">
+      <span class="hint" data-i18n="popupOmniboxHint">gt + Tab in Adressleiste</span>
+      <button id="btnLang" style="width:auto;padding:3px 7px;font-size:11px;font-weight:700" data-i18n-title="langTitle" title="Deutsch / English">DE</button>
+    </div>
   </div>
 
   <div class="stats">
     <div class="stat-card">
       <div class="stat-val" id="liveCount">–</div>
-      <div class="stat-lbl" id="discardCount">Offene Tabs</div>
+      <div class="stat-lbl" id="discardCount" data-i18n="popupOpenTabs">Offene Tabs</div>
     </div>
     <div class="stat-card">
       <div class="stat-val" id="ghostCount">–</div>
-      <div class="stat-lbl">Ghost-Tabs (0 MB RAM)</div>
+      <div class="stat-lbl" data-i18n="popupGhostSub">Ghost-Tabs (0 MB RAM)</div>
     </div>
   </div>
 
-  <input id="q" class="search-inp" type="text" placeholder="Schnellsuche über Ghost-Tabs..." autofocus />
+  <input id="q" class="search-inp" type="text" data-i18n-placeholder="popupSearchPh" placeholder="Schnellsuche über Ghost-Tabs..." autofocus />
   <div id="results" class="results" style="display:none"></div>
 
   <div class="actions">
-    <button id="btnBoard" class="primary"><span>🧭 Visual Board öffnen</span><span class="hint">⌥⇧G</span></button>
-    <button id="btnSidePanel"><span>◫ Side Panel öffnen</span><span class="hint">Neben Seite</span></button>
-    <button id="btnFreezeCur"><span>❄️ Aktuellen Tab einfrieren</span><span class="hint">⌥⇧F</span></button>
-    <button id="btnFreezeInactive"><span>🧊 Inaktive Fenster einfrieren</span><span class="hint">⌥⇧X</span></button>
-    <button id="btnDiscard"><span>💤 Inaktive Tabs schlafen legen</span><span class="hint">0 MB RAM</span></button>
-    <button id="btnDedup"><span>🧹 Doppelte Tabs schließen</span><span class="hint">Alle Fenster</span></button>
+    <button id="btnBoard" class="primary"><span data-i18n="popupBtnBoard">🧭 Visual Board öffnen</span><span class="hint">⌥⇧G</span></button>
+    <button id="btnSidePanel"><span data-i18n="popupBtnSidePanel">◫ Side Panel öffnen</span><span class="hint" data-i18n="popupSidePanelHint">Neben Seite</span></button>
+    <button id="btnFreezeCur"><span data-i18n="popupBtnFreezeCur">❄️ Aktuellen Tab einfrieren</span><span class="hint">⌥⇧F</span></button>
+    <button id="btnFreezeInactive"><span data-i18n="popupBtnFreezeInact">🧊 Inaktive Fenster einfrieren</span><span class="hint">⌥⇧X</span></button>
+    <button id="btnDiscard"><span data-i18n="popupBtnDiscard">💤 Inaktive Tabs schlafen legen</span><span class="hint">0 MB RAM</span></button>
+    <button id="btnDedup"><span data-i18n="popupBtnDedup">🧹 Doppelte Tabs schließen</span><span class="hint" data-i18n="popupHintAllWin">Alle Fenster</span></button>
   </div>
 
   <div id="msg" class="msg"></div>

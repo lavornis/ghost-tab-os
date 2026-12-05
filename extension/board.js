@@ -1,4 +1,12 @@
 import {
+  applyI18nDOM,
+  fmtTimeLocalized,
+  getLang,
+  setLang,
+  t,
+  timeBucketLocalized
+} from './i18n.js';
+import {
   deleteGhostTab,
   deleteWorkspace,
   exportAsMarkdown,
@@ -99,12 +107,14 @@ function updateCompanionUI() {
   const pill = document.getElementById('companionPill');
   const obsBtn = document.getElementById('btnObsidianSync');
   if (!pill) return;
+  const lang = getLang(settings?.lang);
   if (companionStatus) {
-    pill.textContent = `🟢 Companion v${companionStatus.version} (${(companionStatus.bookmarks || 0).toLocaleString('de-DE')} BM)`;
+    const bm = (companionStatus.bookmarks || 0).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
+    pill.textContent = t('companionTitle', { v: companionStatus.version, bm }, lang);
     pill.className = 'pill';
     if (obsBtn) obsBtn.style.display = companionStatus.obsidian_vault ? 'inline-flex' : 'none';
   } else {
-    pill.textContent = '⚪ Standalone (IndexedDB)';
+    pill.textContent = t('standalone', {}, lang);
     pill.className = 'pill warn';
     if (obsBtn) obsBtn.style.display = 'none';
   }
@@ -118,24 +128,11 @@ function toast(msg) {
 }
 
 function fmtTime(ms) {
-  if (!ms) return '';
-  const diff = (Date.now() - ms) / 1000;
-  if (diff < 3600) return `vor ${Math.max(1, Math.round(diff / 60))} Min`;
-  if (diff < 86400) return `vor ${Math.round(diff / 3600)} Std`;
-  return new Date(ms).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  return fmtTimeLocalized(ms, settings?.lang);
 }
 
 function timeBucket(ms) {
-  if (!ms) return 'Gespeichert';
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  const days = Math.round((today - d) / 86400000);
-  if (days <= 0) return 'Heute';
-  if (days === 1) return 'Gestern';
-  if (days <= 7) return 'Diese Woche';
-  return 'Älter';
+  return timeBucketLocalized(ms, settings?.lang);
 }
 
 function ytThumb(url) {
@@ -177,6 +174,8 @@ async function refreshAll() {
   allLocalGhosts = rawLocal;
   // Active Side Panel / Ghost-Tabs view hides already-thawed tabs so nothing appears twice!
   ghosts = rawLocal.filter((g) => g.status !== 'thawed');
+  if (settings.lang) setLang(settings.lang);
+  applyI18nDOM(document, getLang(settings.lang));
   applyThemeAndView();
   renderSidebar();
   renderMain();
@@ -184,9 +183,10 @@ async function refreshAll() {
 }
 
 function renderSidebar() {
+  const lang = getLang(settings?.lang);
   const pill = document.getElementById('livePill');
-  const disc = liveTabs.filter((t) => t.discarded).length;
-  pill.textContent = disc ? `${liveTabs.length} Tabs (${disc} 💤)` : `${liveTabs.length} offene Tabs`;
+  const disc = liveTabs.filter((tb) => tb.discarded).length;
+  pill.textContent = disc ? t('liveTabsPill', { n: liveTabs.length, d: disc }, lang) : t('openTabsPill', { n: liveTabs.length }, lang);
   pill.className = 'pill' + (liveTabs.length > 35 ? ' warn' : '');
 
   document.getElementById('cnt-ghost').textContent = getMergedGhosts().length;
@@ -222,7 +222,7 @@ function renderSidebar() {
       const tabId = e.dataTransfer.getData('text/plain');
       if (tabId) {
         await updateGhostTab(tabId, { workspaceId: ws.id, workspaceName: ws.name });
-        toast(`Verschoben nach „${ws.name}“`);
+        toast(t('movedToWs', { name: ws.name }, settings?.lang));
         refreshAll();
       }
     });
@@ -382,20 +382,21 @@ function buildCardElement(item) {
 }
 
 function buildCardActions(item) {
+  const lang = getLang(settings?.lang);
   const acts = document.createElement('div');
   acts.className = 'v-acts';
   acts.addEventListener('click', (e) => e.stopPropagation());
 
   const bBg = document.createElement('button');
   bBg.className = 'sm primary';
-  bBg.textContent = '+ Tab';
-  bBg.title = 'Im Hintergrund öffnen & aus Seitenleiste entfernen';
+  bBg.textContent = t('btnAddTab', {}, lang);
+  bBg.title = t('btnAddTabTitle', {}, lang);
   bBg.addEventListener('click', () => thawItemObj(item, true));
 
   const bFg = document.createElement('button');
   bFg.className = 'sm';
   bFg.textContent = '↗';
-  bFg.title = 'Öffnen, sofort wechseln & aus Seitenleiste entfernen';
+  bFg.title = t('btnJumpTitle', {}, lang);
   bFg.addEventListener('click', () => thawItemObj(item, false));
 
   // Whole-constellation preview & restore button if tab belongs to a group
@@ -407,7 +408,7 @@ function buildCardActions(item) {
     const bGrp = document.createElement('button');
     bGrp.className = 'sm group-pill';
     bGrp.textContent = `🪟 ${grpCount}`;
-    bGrp.title = `Ganze Tab-Gruppe (${grpCount} Tabs) als Browser-Konstellation ansehen & öffnen`;
+    bGrp.title = t('btnGroupTitle', { n: grpCount }, lang);
     bGrp.addEventListener('click', () => openExtConstellation(item));
     acts.append(bGrp);
   }
@@ -418,9 +419,9 @@ function buildCardActions(item) {
     const bNote = document.createElement('button');
     bNote.className = 'sm';
     bNote.textContent = '📝';
-    bNote.title = 'Notiz bearbeiten';
+    bNote.title = t('btnNoteTitle', {}, lang);
     bNote.addEventListener('click', async () => {
-      const val = prompt('Notiz zu diesem Tab:', item.notes || '');
+      const val = prompt(t('notePrompt', {}, lang), item.notes || '');
       if (val !== null) {
         await updateGhostTab(item.id, { notes: val.trim() });
         refreshAll();
@@ -430,7 +431,7 @@ function buildCardActions(item) {
     const bPin = document.createElement('button');
     bPin.className = 'sm';
     bPin.textContent = '📌';
-    bPin.title = 'Anpinnen';
+    bPin.title = t('btnPinTitle', {}, lang);
     bPin.addEventListener('click', async () => {
       await updateGhostTab(item.id, { pinned: !item.pinned });
       refreshAll();
@@ -439,7 +440,7 @@ function buildCardActions(item) {
     const bDel = document.createElement('button');
     bDel.className = 'sm danger';
     bDel.textContent = '✕';
-    bDel.title = 'Löschen';
+    bDel.title = t('btnDeleteTitle', {}, lang);
     bDel.addEventListener('click', async () => {
       await deleteGhostTab(item.id);
       refreshAll();
@@ -474,13 +475,15 @@ async function thawItemObj(item, background = bgOpenMode) {
     const localRef = allLocalGhosts.find((g) => g.id === item.id);
     if (localRef) localRef.status = 'thawed';
   }
-  toast(background ? `🧲 Geöffnet & aus Leiste entfernt: ${(item.title || item.domain).slice(0, 38)}` : '🔥 Geöffnet & aus Leiste entfernt!');
+  const lang = getLang(settings?.lang);
+  toast(background ? t('toastThawedBg', { name: (item.title || item.domain).slice(0, 38) }, lang) : t('toastThawedFg', {}, lang));
   renderSidebar();
   renderMain();
 }
 
 async function openExtConstellation(item) {
-  let label = item.workspaceName || item.domain || 'Tab-Konstellation';
+  const lang = getLang(settings?.lang);
+  let label = item.workspaceName || item.domain || 'Tab Constellation';
   let tabs = [];
   const isCmp = item._companion || String(item.id || '').startsWith('cmp_');
   const numId = item.numericId || Number(String(item.id).replace(/^cmp_/, ''));
@@ -512,7 +515,7 @@ async function openExtConstellation(item) {
       .map((g) => ({ ...g, screenshot: g.screenshot || ytThumb(g.url) }));
   }
   if (!tabs.length) {
-    toast('Keine weiteren Tabs in dieser Gruppe');
+    toast(t('toastNoMoreGroup', {}, lang));
     return;
   }
 
@@ -585,7 +588,7 @@ async function openExtConstellation(item) {
     foot.className = 'ext-con-foot';
     const bOne = document.createElement('button');
     bOne.className = 'sm';
-    bOne.textContent = '+ Diesen Tab öffnen';
+    bOne.textContent = t('btnOpenThisTab', {}, lang);
     bOne.onclick = async () => {
       await thawItemObj(cur, bgOpenMode);
       cur.status = 'thawed';
@@ -593,25 +596,25 @@ async function openExtConstellation(item) {
     };
     const bAll = document.createElement('button');
     bAll.className = 'sm primary';
-    bAll.textContent = `🪟 Alle ${tabs.length} als Fenster öffnen`;
+    bAll.textContent = t('btnOpenAllWin', { n: tabs.length }, lang);
     bAll.onclick = async () => {
-      if (tabs.length > 15 && !confirm(`Alle ${tabs.length} Tabs gemeinsam in einem neuen Fenster öffnen?`)) return;
-      await chrome.runtime.sendMessage({ type: 'OPEN_URLS_WINDOW', urls: tabs.map((t) => t.url), newWindow: true, background: false });
-      for (const t of tabs) {
-        if (t._companion && companionStatus && t.numericId) {
+      if (tabs.length > 15 && !confirm(t('confirmOpenAllWin', { n: tabs.length }, lang))) return;
+      await chrome.runtime.sendMessage({ type: 'OPEN_URLS_WINDOW', urls: tabs.map((tb) => tb.url), newWindow: true, background: false });
+      for (const tb of tabs) {
+        if (tb._companion && companionStatus && tb.numericId) {
           fetch(`${base}/api/item-action`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: t.numericId, action: 'thawed' })
+            body: JSON.stringify({ id: tb.numericId, action: 'thawed' })
           }).catch(() => {});
-          companionGhosts = companionGhosts.filter((c) => c.id !== t.id);
-        } else if (!t._companion) {
-          await updateGhostTab(t.id, { status: 'thawed', lastOpenedAt: Date.now() });
-          ghosts = ghosts.filter((g) => g.id !== t.id);
+          companionGhosts = companionGhosts.filter((c) => c.id !== tb.id);
+        } else if (!tb._companion) {
+          await updateGhostTab(tb.id, { status: 'thawed', lastOpenedAt: Date.now() });
+          ghosts = ghosts.filter((g) => g.id !== tb.id);
         }
       }
       ov.classList.remove('show');
-      toast(`🪟 Ganze Konstellation (${tabs.length} Tabs) wiederhergestellt!`);
+      toast(t('toastConRestored', { n: tabs.length }, lang));
       renderSidebar();
       renderMain();
     };
@@ -626,22 +629,24 @@ async function openExtConstellation(item) {
 }
 
 async function activateNextGhost() {
+  const lang = getLang(settings?.lang);
   const next = currentVisibleGhosts.find((it) => !openedIds.has(it.id));
   if (!next) {
-    toast('✅ Alle sichtbaren Tabs wurden bereits aktiviert');
+    toast(t('toastAllActivated', {}, lang));
     return;
   }
   await thawItemObj(next, bgOpenMode);
 }
 
 function appendQueueControls(stageActions, list) {
+  const lang = getLang(settings?.lang);
   currentVisibleGhosts = list;
   const remaining = list.filter((it) => !openedIds.has(it.id)).length;
 
   const bMode = document.createElement('button');
   bMode.className = 'sm' + (bgOpenMode ? ' primary' : '');
-  bMode.textContent = bgOpenMode ? '🧲 Hintergrund: AN' : '↗ Fokus-Sprung';
-  bMode.title = 'Wenn AN, öffnen sich Tabs im Hintergrund und du bleibst in der Übersicht';
+  bMode.textContent = bgOpenMode ? t('btnBgOn', {}, lang) : t('btnBgOff', {}, lang);
+  bMode.title = t('btnBgTitle', {}, lang);
   bMode.addEventListener('click', () => {
     bgOpenMode = !bgOpenMode;
     localStorage.setItem('gt_ext_bg_open', bgOpenMode ? '1' : '0');
@@ -650,7 +655,7 @@ function appendQueueControls(stageActions, list) {
 
   const bNext = document.createElement('button');
   bNext.className = 'sm primary';
-  bNext.textContent = `⏭ Nächster (${remaining})`;
+  bNext.textContent = t('btnNext', { n: remaining }, lang);
   bNext.disabled = remaining === 0;
   bNext.addEventListener('click', activateNextGhost);
 
@@ -660,13 +665,14 @@ function appendQueueControls(stageActions, list) {
     const bRst = document.createElement('button');
     bRst.className = 'sm';
     bRst.textContent = `↺ ${openedIds.size} ✓`;
-    bRst.title = 'Aktiviert-Markierungen zurücksetzen';
+    bRst.title = t('btnResetMarksTitle', {}, lang);
     bRst.addEventListener('click', () => { openedIds.clear(); renderMain(); });
     stageActions.appendChild(bRst);
   }
 }
 
 function renderMain() {
+  const lang = getLang(settings?.lang);
   const q = document.getElementById('searchInput').value.trim().toLowerCase();
   const stageActions = document.getElementById('stageActions');
   stageActions.innerHTML = '';
@@ -680,10 +686,11 @@ function renderMain() {
         .toLowerCase()
         .includes(q)
     );
-    document.getElementById('stageTitle').textContent = `🔍 Suche: „${q}“`;
+    document.getElementById('stageTitle').textContent = t('searchTitle', { q }, lang);
+    const bmStr = (companionStatus?.bookmarks || 0).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
     document.getElementById('stageSub').textContent = companionStatus
-      ? `${hits.length} lokale Ghost-Tabs + Companion-SQLite-Vault (${companionStatus.bookmarks.toLocaleString('de-DE')} Bookmarks)`
-      : `${hits.length} Treffer in deinem lokalen IndexedDB-Vault`;
+      ? t('searchSubComp', { n: hits.length, bm: bmStr }, lang)
+      : t('searchSubLocal', { n: hits.length }, lang);
     document.getElementById('searchMeta').textContent = `${hits.length} · ${(performance.now() - t0).toFixed(1)} ms`;
     renderItemsContainer(container, hits, false);
 
@@ -719,7 +726,7 @@ function renderMain() {
           if (extra.length && document.getElementById('searchInput').value.trim().toLowerCase() === q) {
             const div = document.createElement('div');
             div.className = 'divider';
-            div.textContent = `🟢 Companion Vault (Bookmarks & Archiv) · ${extra.length} in ${data.elapsed_ms} ms`;
+            div.textContent = t('searchCompDivider', { n: extra.length, ms: data.elapsed_ms }, lang);
             container.appendChild(div);
             const wrap = document.createElement('div');
             wrap.className = settings.viewMode === 'list' ? 'list-view' : 'cards-grid';
@@ -737,22 +744,20 @@ function renderMain() {
 
   if (currentTab === 'ghost') {
     let list = getMergedGhosts();
-    let sub = companionStatus
-      ? 'Lokale + Companion-Ghost-Tabs · Klick sammelt im Hintergrund, ⏭ öffnet der Reihe nach'
-      : 'Eingefrorene Seiten mit echten WebP-Vorschaubildern · 0 MB Browser-RAM';
+    let sub = companionStatus ? t('ghostSubComp', {}, lang) : t('ghostSubLocal', {}, lang);
     if (filter.tag) {
       list = list.filter((g) => (g.tags || []).includes(filter.tag));
-      sub = `Thema #${filter.tag}`;
+      sub = t('topicLabel', { tag: filter.tag }, lang);
     } else if (filter.workspaceId) {
       const ws = workspaces.find((w) => w.id === filter.workspaceId);
       list = list.filter((g) => g.workspaceId === filter.workspaceId);
       sub = `Workspace: ${ws?.name || ''}`;
     }
-    document.getElementById('stageTitle').textContent = '👻 Ghost-Tabs';
+    document.getElementById('stageTitle').textContent = t('ghostTitle', {}, lang);
     document.getElementById('stageSub').textContent = sub;
     if (filter.tag || filter.workspaceId) {
       const rst = document.createElement('button');
-      rst.textContent = '✕ Filter aufheben';
+      rst.textContent = t('clearFilter', {}, lang);
       rst.addEventListener('click', () => { filter = { tag: '', workspaceId: '' }; renderSidebar(); renderMain(); });
       stageActions.appendChild(rst);
     }
@@ -762,14 +767,14 @@ function renderMain() {
   }
 
   if (currentTab === 'live') {
-    document.getElementById('stageTitle').textContent = '⚡ Live-Tabs';
-    document.getElementById('stageSub').textContent = `${liveTabs.length} offene Tabs · Klick fokussiert, ❄️ friert mit Screenshot ein`;
+    document.getElementById('stageTitle').textContent = t('liveTitle', {}, lang);
+    document.getElementById('stageSub').textContent = t('liveSub', { n: liveTabs.length }, lang);
     const grid = document.createElement('div');
     grid.className = 'win-grid';
     const byWin = new Map();
-    for (const t of liveTabs) {
-      if (!byWin.has(t.windowId)) byWin.set(t.windowId, []);
-      byWin.get(t.windowId).push(t);
+    for (const tb of liveTabs) {
+      if (!byWin.has(tb.windowId)) byWin.set(tb.windowId, []);
+      byWin.get(tb.windowId).push(tb);
     }
     let idx = 0;
     for (const [wid, tabs] of byWin.entries()) {
@@ -778,13 +783,13 @@ function renderMain() {
       card.className = 'win-card';
       const head = document.createElement('div');
       head.className = 'win-head';
-      head.innerHTML = `<strong>Fenster ${idx} (${tabs.length} Tabs)</strong>`;
+      head.innerHTML = `<strong>${t('windowHead', { i: idx, n: tabs.length }, lang)}</strong>`;
       const bFw = document.createElement('button');
       bFw.className = 'sm freeze';
-      bFw.textContent = '❄️ Fenster einfrieren';
+      bFw.textContent = t('freezeWinBtn', {}, lang);
       bFw.addEventListener('click', async () => {
         await chrome.runtime.sendMessage({ type: 'FREEZE_WINDOW', windowId: wid, closeAfter: true });
-        toast(`❄️ Fenster ${idx} eingefroren!`);
+        toast(t('toastWinFrozen', { i: idx }, lang));
         refreshAll();
       });
       head.appendChild(bFw);
@@ -792,10 +797,10 @@ function renderMain() {
 
       const lst = document.createElement('div');
       lst.className = 'win-list';
-      for (const t of tabs) {
+      for (const tb of tabs) {
         const row = document.createElement('div');
-        row.className = 'mini-tab' + (t.discarded ? ' discarded' : '');
-        const cached = liveThumbs.get(t.id);
+        row.className = 'mini-tab' + (tb.discarded ? ' discarded' : '');
+        const cached = liveThumbs.get(tb.id);
         if (cached?.screenshot) {
           const im = document.createElement('img');
           im.src = cached.screenshot;
@@ -803,27 +808,27 @@ function renderMain() {
           im.style.height = '23px';
           im.style.objectFit = 'cover';
           row.appendChild(im);
-        } else if (t.favIconUrl) {
+        } else if (tb.favIconUrl) {
           const im = document.createElement('img');
-          im.src = t.favIconUrl;
+          im.src = tb.favIconUrl;
           row.appendChild(im);
         }
         const mt = document.createElement('span');
         mt.className = 'mt';
-        mt.textContent = (t.discarded ? '💤 ' : '') + (t.title || t.url);
+        mt.textContent = (tb.discarded ? '💤 ' : '') + (tb.title || tb.url);
         const bf = document.createElement('button');
         bf.className = 'sm';
         bf.textContent = '❄️';
         bf.addEventListener('click', async (e) => {
           e.stopPropagation();
-          await chrome.runtime.sendMessage({ type: 'FREEZE_TAB_ID', tabId: t.id, closeAfter: true });
-          toast('❄️ Tab eingefroren!');
+          await chrome.runtime.sendMessage({ type: 'FREEZE_TAB_ID', tabId: tb.id, closeAfter: true });
+          toast(t('toastTabFrozen', {}, lang));
           refreshAll();
         });
         row.append(mt, bf);
         row.addEventListener('click', async () => {
-          await chrome.windows.update(t.windowId, { focused: true });
-          await chrome.tabs.update(t.id, { active: true });
+          await chrome.windows.update(tb.windowId, { focused: true });
+          await chrome.tabs.update(tb.id, { active: true });
         });
         lst.appendChild(row);
       }
@@ -835,10 +840,10 @@ function renderMain() {
   }
 
   if (currentTab === 'workspaces') {
-    document.getElementById('stageTitle').textContent = '📦 Workspaces & Context-Swap';
-    document.getElementById('stageSub').textContent = 'Wechsle ganze Arbeitsfenster mit 1 Klick — inaktive Projekte verbrauchen 0 MB RAM';
+    document.getElementById('stageTitle').textContent = t('wsTitle', {}, lang);
+    document.getElementById('stageSub').textContent = t('wsSub', {}, lang);
     if (!workspaces.length) {
-      container.innerHTML = '<div class="empty">Noch keine Workspaces. Friere ein Fenster ein oder klicke links auf „＋ Neuer Workspace“.</div>';
+      container.innerHTML = `<div class="empty">${t('wsEmpty', {}, lang)}</div>`;
       return;
     }
     const grid = document.createElement('div');
@@ -857,22 +862,22 @@ function renderMain() {
 
       const bSwap = document.createElement('button');
       bSwap.className = 'sm primary';
-      bSwap.textContent = '🔄 Context-Swap';
+      bSwap.textContent = t('btnContextSwap', {}, lang);
       bSwap.addEventListener('click', async () => {
         const r = await chrome.runtime.sendMessage({ type: 'CONTEXT_SWAP', workspaceId: ws.id, freezeCurrent: true });
-        toast(`🔄 ${r.opened || 0} Tabs inkl. Tab-Gruppen geöffnet!`);
+        toast(t('toastCtxSwap', { n: r.opened || 0 }, lang));
         refreshAll();
       });
       const bOpen = document.createElement('button');
       bOpen.className = 'sm';
-      bOpen.textContent = '🔥 Neues Fenster';
+      bOpen.textContent = t('btnNewWindow', {}, lang);
       bOpen.addEventListener('click', async () => {
         const r = await chrome.runtime.sendMessage({ type: 'CONTEXT_SWAP', workspaceId: ws.id, freezeCurrent: false });
-        toast(`🔥 ${r.opened || 0} Tabs geöffnet!`);
+        toast(t('toastOpened', { n: r.opened || 0 }, lang));
       });
       const bView = document.createElement('button');
       bView.className = 'sm';
-      bView.textContent = '👁 Karten';
+      bView.textContent = t('btnCardsShort', {}, lang);
       bView.addEventListener('click', () => {
         currentTab = 'ghost';
         filter = { tag: '', workspaceId: ws.id };
@@ -895,10 +900,10 @@ function renderMain() {
   }
 
   if (currentTab === 'snapshots') {
-    document.getElementById('stageTitle').textContent = '🛡 Auto Crash-Recovery';
-    document.getElementById('stageSub').textContent = 'Automatische Sicherheits-Snapshots aller Fenster alle 10 Minuten';
+    document.getElementById('stageTitle').textContent = t('snapTitle', {}, lang);
+    document.getElementById('stageSub').textContent = t('snapSub', {}, lang);
     if (!snapshots.length) {
-      container.innerHTML = '<div class="empty">Der erste automatische Snapshot wird in wenigen Minuten angelegt.</div>';
+      container.innerHTML = `<div class="empty">${t('snapEmpty', {}, lang)}</div>`;
       return;
     }
     const grid = document.createElement('div');
@@ -906,13 +911,14 @@ function renderMain() {
     for (const s of snapshots) {
       const card = document.createElement('div');
       card.className = 'win-card';
-      card.innerHTML = `<div class="win-head"><div><strong>🛡 ${new Date(s.createdAt).toLocaleString('de-DE')}</strong><div style="font-size:12px;color:var(--muted)">${s.windowCount} Fenster · ${s.tabCount} Tabs</div></div></div>`;
+      const dtStr = new Date(s.createdAt).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
+      card.innerHTML = `<div class="win-head"><div><strong>🛡 ${dtStr}</strong><div style="font-size:12px;color:var(--muted)">${t('snapMeta', { w: s.windowCount, t: s.tabCount }, lang)}</div></div></div>`;
       const bRest = document.createElement('button');
       bRest.className = 'sm primary';
-      bRest.textContent = '♻️ Alle Fenster wiederherstellen';
+      bRest.textContent = t('snapRestoreBtn', {}, lang);
       bRest.addEventListener('click', async () => {
         const r = await chrome.runtime.sendMessage({ type: 'RESTORE_SNAPSHOT', snapshot: s });
-        toast(`♻️ ${r.opened || 0} Tabs wiederhergestellt!`);
+        toast(t('toastSnapRestored', { n: r.opened || 0 }, lang));
       });
       card.appendChild(bRest);
       grid.appendChild(card);
@@ -922,24 +928,25 @@ function renderMain() {
   }
 
   if (currentTab === 'settings') {
-    document.getElementById('stageTitle').textContent = '⚙️ Einstellungen & Backup';
-    document.getElementById('stageSub').textContent = '2-Stufen-RAM-Schutz · 100 % lokal gespeichert';
+    document.getElementById('stageTitle').textContent = t('setTitle', {}, lang);
+    document.getElementById('stageSub').textContent = t('setSub', {}, lang);
     const box = document.createElement('div');
     box.className = 'settings-box';
     box.innerHTML = `
-      <label class="row-check"><input type="checkbox" id="sDiscard" ${settings.softDiscardEnabled ? 'checked' : ''} /> <strong>Stufe 1: Auto Soft-Sleep</strong> (natives chrome.tabs.discard — 0 MB RAM, Tab bleibt sichtbar)</label>
-      <div><label>Stufe 1 nach Minuten</label><input type="number" id="sDiscardMin" min="2" max="720" value="${settings.softDiscardMinutes}" /></div>
-      <label class="row-check"><input type="checkbox" id="sFreeze" ${settings.autoFreezeEnabled ? 'checked' : ''} /> <strong>Stufe 2: Auto Ghost-Freeze</strong> (Screenshot speichern + Tab in IndexedDB verschieben)</label>
-      <div><label>Stufe 2 nach Minuten</label><input type="number" id="sFreezeMin" min="5" max="1440" value="${settings.autoFreezeMinutes}" /></div>
-      <label class="row-check"><input type="checkbox" id="sShots" ${settings.captureScreenshots ? 'checked' : ''} /> Echte Seiten-Vorschaubilder (WebP, ~15 KB/Tab) aufnehmen</label>
-      <label class="row-check"><input type="checkbox" id="sPin" ${settings.keepPinned ? 'checked' : ''} /> Angepinnte Tabs schützen</label>
-      <label class="row-check"><input type="checkbox" id="sAud" ${settings.keepAudible ? 'checked' : ''} /> Tabs mit Audio/Video schützen</label>
-      <div><label>Whitelist-Domains (eine pro Zeile)</label><textarea id="sWl" rows="5">${(settings.whitelistDomains || []).join('\n')}</textarea></div>
+      <label class="row-check"><input type="checkbox" id="sDiscard" ${settings.softDiscardEnabled ? 'checked' : ''} /> ${t('setStage1Label', {}, lang)}</label>
+      <div><label>${t('setStage1Min', {}, lang)}</label><input type="number" id="sDiscardMin" min="2" max="720" value="${settings.softDiscardMinutes}" /></div>
+      <label class="row-check"><input type="checkbox" id="sFreeze" ${settings.autoFreezeEnabled ? 'checked' : ''} /> ${t('setStage2Label', {}, lang)}</label>
+      <div><label>${t('setStage2Min', {}, lang)}</label><input type="number" id="sFreezeMin" min="5" max="1440" value="${settings.autoFreezeMinutes}" /></div>
+      <label class="row-check"><input type="checkbox" id="sShots" ${settings.captureScreenshots ? 'checked' : ''} /> ${t('setShotsLabel', {}, lang)}</label>
+      <label class="row-check"><input type="checkbox" id="sPin" ${settings.keepPinned ? 'checked' : ''} /> ${t('setPinLabel', {}, lang)}</label>
+      <label class="row-check"><input type="checkbox" id="sAud" ${settings.keepAudible ? 'checked' : ''} /> ${t('setAudLabel', {}, lang)}</label>
+      <div><label>${t('setWlLabel', {}, lang)}</label><textarea id="sWl" rows="5">${(settings.whitelistDomains || []).join('\n')}</textarea></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button id="sSave" class="primary">💾 Speichern</button>
-        <button id="sExpJson">⬇️ JSON-Backup exportieren</button>
-        <button id="sExpMd">📝 Als Obsidian Markdown exportieren</button>
-        <button id="sImpJson">⬆️ JSON-Backup importieren</button>
+        <button id="sSave" class="primary">${t('setSave', {}, lang)}</button>
+        <button id="sExpJson">${t('setExpJson', {}, lang)}</button>
+        <button id="sExpMd">${t('setExpMd', {}, lang)}</button>
+        <button id="sExpHtml">${t('setExpHtml', {}, lang)}</button>
+        <button id="sImpJson">${t('setImpJson', {}, lang)}</button>
       </div>
     `;
     container.appendChild(box);
@@ -955,7 +962,7 @@ function renderMain() {
         keepAudible: box.querySelector('#sAud').checked,
         whitelistDomains: box.querySelector('#sWl').value.split('\n').map((s) => s.trim()).filter(Boolean)
       });
-      toast('💾 Einstellungen gespeichert!');
+      toast(t('toastSaved', {}, lang));
       refreshAll();
     });
 
@@ -969,13 +976,42 @@ function renderMain() {
       downloadFile(`ghost-tabs-${new Date().toISOString().slice(0, 10)}.md`, md, 'text/markdown');
     });
 
+    box.querySelector('#sExpHtml').addEventListener('click', () => {
+      const escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const nowSec = Math.floor(Date.now() / 1000);
+      const groups = {};
+      for (const it of ghosts) {
+        const g = (it.group || it.folder || it.domain || 'Ghost-Tabs').trim();
+        (groups[g] ||= []).push(it);
+      }
+      const lines = [
+        '<!DOCTYPE NETSCAPE-Bookmark-file-1>',
+        '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
+        '<TITLE>Ghost-Tab OS Bookmarks</TITLE>',
+        '<H1>Ghost-Tab OS Export</H1>',
+        '<DL><p>',
+      ];
+      for (const [grp, items] of Object.entries(groups)) {
+        lines.push(`    <DT><H3 ADD_DATE="${nowSec}">${escHtml(grp)}</H3>`);
+        lines.push('    <DL><p>');
+        for (const it of items) {
+          const ts = Math.floor((it.frozenAt || it.createdAt || Date.now()) / 1000);
+          lines.push(`        <DT><A HREF="${escHtml(it.url)}" ADD_DATE="${ts}">${escHtml(it.title || it.url)}</A>`);
+        }
+        lines.push('    </DL><p>');
+      }
+      lines.push('</DL><p>');
+      downloadFile(`ghost-tabs-bookmarks-${new Date().toISOString().slice(0, 10)}.html`, lines.join('\n') + '\n', 'text/html');
+    });
+
     box.querySelector('#sImpJson').addEventListener('click', () => document.getElementById('importFile').click());
   }
 }
 
 function renderItemsContainer(container, items, groupByTime) {
+  const lang = getLang(settings?.lang);
   if (!items.length) {
-    container.innerHTML = '<div class="empty">Noch keine Ghost-Tabs hier. Klicke oben auf „❄️ Inaktive einfrieren“ oder drücke ⌥⇧F auf einem beliebigen Tab!</div>';
+    container.innerHTML = `<div class="empty">${t('emptyGhosts', {}, lang)}</div>`;
     return;
   }
   const wrapCls = settings.viewMode === 'list' ? 'list-view' : 'cards-grid';
@@ -986,7 +1022,13 @@ function renderItemsContainer(container, items, groupByTime) {
     container.appendChild(wrap);
     return;
   }
-  const order = ['Heute', 'Gestern', 'Diese Woche', 'Älter', 'Gespeichert'];
+  const order = [
+    t('bucketToday', {}, lang),
+    t('bucketYesterday', {}, lang),
+    t('bucketWeek', {}, lang),
+    t('bucketOlder', {}, lang),
+    t('bucketSaved', {}, lang)
+  ];
   const groups = {};
   for (const it of items) {
     const b = timeBucket(it.frozenAt);
@@ -1032,6 +1074,15 @@ document.querySelectorAll('.sb-item[data-tab], #spNav button[data-tab]').forEach
   });
 });
 
+document.getElementById('btnLang')?.addEventListener('click', async () => {
+  const next = setLang(getLang(settings?.lang) === 'de' ? 'en' : 'de');
+  settings = await saveSettings({ lang: next });
+  applyI18nDOM(document, next);
+  updateCompanionUI();
+  renderSidebar();
+  renderMain();
+});
+
 document.getElementById('btnTheme').addEventListener('click', async () => {
   settings = await saveSettings({ theme: settings.theme === 'light' ? 'dark' : 'light' });
   applyThemeAndView();
@@ -1050,15 +1101,17 @@ document.getElementById('btnList').addEventListener('click', async () => {
 });
 
 document.getElementById('btnFreezeInactive').addEventListener('click', async () => {
-  if (!confirm('Alle inaktiven Fenster jetzt einfrieren & schließen?')) return;
+  const lang = getLang(settings?.lang);
+  if (!confirm(t('confirmFreezeInactive', {}, lang))) return;
   const r = await chrome.runtime.sendMessage({ type: 'FREEZE_INACTIVE_WINDOWS' });
-  toast(`❄️ ${r.saved || 0} Tabs aus ${r.windowsClosed || 0} Fenstern eingefroren!`);
+  toast(t('toastFreezeInactive', { s: r.saved || 0, w: r.windowsClosed || 0 }, lang));
   refreshAll();
 });
 
 document.getElementById('btnObsidianSync')?.addEventListener('click', async () => {
   if (!companionStatus) return;
-  toast('📝 Schreibe Obsidian-Digest...');
+  const lang = getLang(settings?.lang);
+  toast(t('toastObsSyncing', {}, lang));
   try {
     const r = await fetch(`${settings.companionUrl.replace(/\/$/, '')}/api/bridge/obsidian-sync`, {
       method: 'POST',
@@ -1066,35 +1119,36 @@ document.getElementById('btnObsidianSync')?.addEventListener('click', async () =
       body: JSON.stringify({ days: 14 })
     });
     const d = await r.json();
-    toast(d.ok ? `✅ ${d.tabs_exported} Tabs nach Obsidian exportiert!` : `Fehler: ${d.error}`);
+    toast(d.ok ? t('toastObsDone', { n: d.tabs_exported }, lang) : t('toastObsErr', { err: d.error }, lang));
   } catch (e) {
-    toast('Companion nicht erreichbar');
+    toast(t('toastCompDown', {}, lang));
   }
 });
 
 document.getElementById('btnSnapshotAll').addEventListener('click', async () => {
   const r = await chrome.runtime.sendMessage({ type: 'SNAPSHOT_ALL_WINDOWS' });
-  toast(`📸 ${r.saved || 0} Tabs aus ${r.windows || 0} Fenstern gesichert!`);
+  toast(t('toastSnapAll', { s: r.saved || 0, w: r.windows || 0 }, settings?.lang));
   refreshAll();
 });
 
 document.getElementById('btnDiscard').addEventListener('click', async () => {
   const r = await chrome.runtime.sendMessage({ type: 'DISCARD_INACTIVE' });
-  toast(`💤 ${r.discarded || 0} Tabs schlafen gelegt!`);
+  toast(t('toastDiscard', { n: r.discarded || 0 }, settings?.lang));
   refreshAll();
 });
 
 document.getElementById('btnDedup').addEventListener('click', async () => {
   const r = await chrome.runtime.sendMessage({ type: 'DEDUP_TABS' });
-  toast(`🧹 ${r.closed || 0} doppelte Tabs geschlossen!`);
+  toast(t('toastDedup', { n: r.closed || 0 }, settings?.lang));
   refreshAll();
 });
 
 document.getElementById('btnNewWs').addEventListener('click', async () => {
-  const name = prompt('Name für neuen Workspace (z. B. „Projekt X“, „Urlaub“, „Research“):');
+  const lang = getLang(settings?.lang);
+  const name = prompt(t('promptNewWs', {}, lang));
   if (name && name.trim()) {
     await putWorkspace({ id: makeId('ws'), name: name.trim(), tabCount: 0, createdAt: Date.now() });
-    toast(`📁 Workspace „${name.trim()}“ erstellt`);
+    toast(t('toastNewWs', { name: name.trim() }, lang));
     refreshAll();
   }
 });
@@ -1107,10 +1161,10 @@ document.getElementById('importFile').addEventListener('change', async (e) => {
   try {
     const parsed = JSON.parse(await f.text());
     const res = await importFullBackup(parsed);
-    toast(`⬆️ ${res.tabs} Tabs & ${res.workspaces} Workspaces importiert!`);
+    toast(t('toastImported', { t: res.tabs, w: res.workspaces }, settings?.lang));
     refreshAll();
   } catch (err) {
-    toast('Import-Fehler: ' + err.message);
+    toast(t('toastImportErr', { err: err.message }, settings?.lang));
   }
 });
 

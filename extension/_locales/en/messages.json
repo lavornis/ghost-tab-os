@@ -1,0 +1,22 @@
+{
+  "extName": {
+    "message": "Ghost-Tab OS — Visual Zero-RAM Tab Manager",
+    "description": "Extension display name in English"
+  },
+  "extDescription": {
+    "message": "Keep 1,000+ tabs with visual previews, 2-stage RAM guard, window constellations & Side Panel — 100% local, no account.",
+    "description": "Extension description for Chrome Web Store (max 132 chars)"
+  },
+  "cmdOpenBoard": {
+    "message": "Open Ghost-Tab Visual Board",
+    "description": "Keyboard command description for opening board"
+  },
+  "cmdFreezeCurrent": {
+    "message": "Freeze current tab with screenshot",
+    "description": "Keyboard command description for freezing active tab"
+  },
+  "cmdFreezeInactive": {
+    "message": "Freeze all inactive windows & free RAM",
+    "description": "Keyboard command description for freezing inactive windows"
+  }
+}

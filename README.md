@@ -1,7 +1,7 @@
 # ⚡ Ghost-Tab OS — Visual Zero-RAM Tab & Bookmark Suite
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.4.2` · **Stand:** 05.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.5.0` · **Stand:** 05.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 **Behalte 1.000+ Tabs und 200.000+ Lesezeichen mit echten Seiten-Vorschaubildern, < 10 ms Volltextsuche, Obsidian-Sync & KI-MCP-Server — bei ~0 MB Browser-RAM. 100 % lokal, kostenlos, ohne Account.**
@@ -12,7 +12,7 @@
 
 ## Aktuelle Downloads
 <!-- AUTO:DOWNLOAD_LINKS:START -->
-- **Chrome / Comet / Brave / Edge Extension:** [`ghost-tab-os-extension-v1.4.2.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
+- **Chrome / Comet / Brave / Edge Extension:** [`ghost-tab-os-extension-v1.5.0.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
 - **macOS Companion (Apple Silicon & Intel):** [`ghost-tab-companion-macos-arm64`](https://github.com/lavornis/ghost-tab-os/releases/latest) / `macos-x64`
 - **Windows Companion (64-bit):** [`ghost-tab-companion-windows-x64.exe`](https://github.com/lavornis/ghost-tab-os/releases/latest)
 - **Linux Companion (64-bit / ARM64):** [`ghost-tab-companion-linux-x64`](https://github.com/lavornis/ghost-tab-os/releases/latest)

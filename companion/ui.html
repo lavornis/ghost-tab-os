@@ -633,10 +633,62 @@
       gap: 16px;
     }
     .settings-box label { display: block; font-size: 13px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
-    .settings-box input[type="number"], .settings-box textarea {
+    .settings-box input[type="number"], .settings-box input[type="text"], .settings-box select, .settings-box textarea {
       width: 100%; background: var(--bg); border: 1px solid var(--border);
       color: var(--text); border-radius: 8px; padding: 9px 12px;
       font-family: var(--mono); font-size: 13px;
+    }
+    .backup-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 16px;
+      align-items: start;
+    }
+    .backup-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .backup-card h3 { margin: 0; font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .backup-card p.hint { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+    .backup-card label { display: block; font-size: 12.5px; font-weight: 600; color: var(--text-2); margin-bottom: 5px; }
+    .backup-card input[type="number"], .backup-card input[type="text"], .backup-card select {
+      width: 100%; background: var(--bg); border: 1px solid var(--border);
+      color: var(--text); border-radius: 8px; padding: 8px 10px;
+      font-size: 13px;
+    }
+    .backup-table {
+      width: 100%; border-collapse: collapse; font-size: 12.5px;
+    }
+    .backup-table th, .backup-table td {
+      padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left;
+    }
+    .backup-table th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.03em; }
+    .badge-kind {
+      display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      background: var(--accent-soft); color: var(--accent);
+    }
+    .badge-kind.auto { background: rgba(16, 185, 129, 0.14); color: #059669; }
+    .badge-kind.pre_restore { background: rgba(245, 158, 11, 0.16); color: #d97706; }
+    .drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 22px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.15s;
+      background: var(--bg);
+      color: var(--text-2);
+      font-size: 13px;
+    }
+    .drop-zone.drag-over, .drop-zone:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
     }
     .empty { color: var(--muted); padding: 48px 20px; text-align: center; font-size: 14px; }
     .toast {
@@ -887,62 +939,66 @@
 
     <div class="search-wrap">
       <span class="search-ico">🔍</span>
-      <input id="searchInput" type="text" placeholder="Suche über Live-Tabs, Ghost-Tabs & Bookmarks (⌘K)..." autocomplete="off" />
+      <input id="searchInput" type="text" data-i18n-placeholder="searchPh" placeholder="Suche über Live-Tabs, Ghost-Tabs & Bookmarks (⌘K)..." autocomplete="off" />
       <span class="search-meta" id="searchMeta"></span>
     </div>
 
     <div class="top-right">
       <span class="ram-pill" id="ramPill">Lade...</span>
-      <button class="freeze" onclick="freezeInactive()" title="Alle Comet-Fenster außer Fenster 1 einfrieren & schließen">❄️ Inaktive einfrieren</button>
-      <div class="seg-group" title="Ansicht umschalten">
-        <button id="btnCards" class="active" onclick="setViewMode('cards')">🃏 Karten</button>
-        <button id="btnList" onclick="setViewMode('list')">☰ Liste</button>
+      <button class="freeze" data-i18n="btnFreezeInactive" data-i18n-title="btnFreezeInactiveTitle" onclick="freezeInactive()" title="Alle Comet-Fenster außer Fenster 1 einfrieren & schließen">❄️ Inaktive einfrieren</button>
+      <div class="seg-group" data-i18n-title="viewToggleTitle" title="Ansicht umschalten">
+        <button id="btnCards" class="active" data-i18n="btnCards" onclick="setViewMode('cards')">🃏 Karten</button>
+        <button id="btnList" data-i18n="btnList" onclick="setViewMode('list')">☰ Liste</button>
       </div>
-      <button id="themeBtn" onclick="toggleTheme()" title="Hell / Dunkel wechseln">🌙</button>
+      <button id="langBtn" onclick="toggleLang()" title="Deutsch / English">DE</button>
+      <button id="themeBtn" onclick="toggleTheme()" data-i18n-title="themeTitle" title="Hell / Dunkel wechseln">🌙</button>
     </div>
   </header>
 
   <div class="workspace">
     <aside class="sidebar">
       <div>
-        <div class="sb-section-title">Ansichten</div>
+        <div class="sb-section-title" data-i18n="navViews">Ansichten</div>
         <div class="sb-item" data-tab="ghost" onclick="switchTab('ghost')">
-          <div class="sb-item-left"><span>👻</span><span>Ghost-Tabs</span></div>
+          <div class="sb-item-left"><span>👻</span><span data-i18n="navGhost">Ghost-Tabs</span></div>
           <span class="sb-count" id="cnt-ghost">0</span>
         </div>
         <div class="sb-item" data-tab="live" onclick="switchTab('live')">
-          <div class="sb-item-left"><span>⚡</span><span>Live in Comet</span></div>
+          <div class="sb-item-left"><span>⚡</span><span data-i18n="navLive">Live in Comet</span></div>
           <span class="sb-count" id="cnt-live">0</span>
         </div>
         <div class="sb-item" data-tab="sessions" onclick="switchTab('sessions')">
-          <div class="sb-item-left"><span>📦</span><span>Sessions</span></div>
+          <div class="sb-item-left"><span>📦</span><span data-i18n="navSessions">Sessions</span></div>
           <span class="sb-count" id="cnt-sessions">0</span>
         </div>
         <div class="sb-item" data-tab="clusters" onclick="switchTab('clusters')">
-          <div class="sb-item-left"><span>🗂</span><span>Nach Domain</span></div>
+          <div class="sb-item-left"><span>🗂</span><span data-i18n="navClusters">Nach Domain</span></div>
         </div>
         <div class="sb-item" data-tab="bookmarks" onclick="switchTab('bookmarks')">
-          <div class="sb-item-left"><span>🔖</span><span>Bookmarks</span></div>
+          <div class="sb-item-left"><span>🔖</span><span data-i18n="navBookmarks">Bookmarks</span></div>
           <span class="sb-count" id="cnt-bookmarks">0</span>
         </div>
+        <div class="sb-item" data-tab="backup" onclick="switchTab('backup')">
+          <div class="sb-item-left"><span>💾</span><span data-i18n="navBackup">Backup & Export</span></div>
+        </div>
         <div class="sb-item" data-tab="settings" onclick="switchTab('settings')">
-          <div class="sb-item-left"><span>⚙️</span><span>Einstellungen</span></div>
+          <div class="sb-item-left"><span>⚙️</span><span data-i18n="navSettings">Einstellungen</span></div>
         </div>
       </div>
 
       <div id="sbTagsSection">
-        <div class="sb-section-title">Themen</div>
+        <div class="sb-section-title" data-i18n="navTopics">Themen</div>
         <div id="sbTags"></div>
       </div>
 
       <div id="sbDomainsSection">
-        <div class="sb-section-title">Top-Websites</div>
+        <div class="sb-section-title" data-i18n="navTopSites">Top-Websites</div>
         <div id="sbDomains"></div>
       </div>
 
       <div class="sb-footer">
-        <button onclick="snapshotAll()">📸 Snapshot alle Tabs</button>
-        <button onclick="backfillThumbs()">🖼️ Vorschaubilder laden</button>
+        <button data-i18n="btnSnapshotAll" onclick="snapshotAll()">📸 Snapshot alle Tabs</button>
+        <button data-i18n="btnBackfillThumbs" onclick="backfillThumbs()">🖼️ Vorschaubilder laden</button>
         <button id="reaperBtn" onclick="toggleReaper()">🤖 Auto-Reaper: AUS</button>
       </div>
     </aside>
@@ -972,6 +1028,224 @@
     // Theme & View preferences (Light Mode + Visual Cards as crisp default!)
     let theme = localStorage.getItem('tabos_theme') || 'light';
     let viewMode = localStorage.getItem('tabos_view') || 'cards';
+    const I18N = {
+      de: {
+        searchPh: 'Suche über Live-Tabs, Ghost-Tabs & Bookmarks (⌘K)...',
+        btnFreezeInactive: '❄️ Inaktive einfrieren',
+        btnFreezeInactiveTitle: 'Alle Comet-Fenster außer Fenster 1 einfrieren & schließen',
+        viewToggleTitle: 'Ansicht umschalten',
+        btnCards: '🃏 Karten',
+        btnList: '☰ Liste',
+        themeTitle: 'Hell / Dunkel wechseln',
+        navViews: 'Ansichten',
+        navGhost: 'Ghost-Tabs',
+        navLive: 'Live in Comet',
+        navSessions: 'Sessions',
+        navClusters: 'Nach Domain',
+        navBookmarks: 'Bookmarks',
+        navBackup: 'Backup & Export',
+        navSettings: 'Einstellungen',
+        navTopics: 'Themen',
+        navTopSites: 'Top-Websites',
+        btnSnapshotAll: '📸 Snapshot alle Tabs',
+        btnBackfillThumbs: '🖼️ Vorschaubilder laden',
+        reaperOn: '🤖 Auto-Reaper: AN ({min}m)',
+        reaperOff: '🤖 Auto-Reaper: AUS',
+        undo: '↩ Rückgängig',
+        minAgo: 'vor {n} Min',
+        hrAgo: 'vor {n} Std',
+        savedBucket: 'Gespeichert',
+        today: 'Heute',
+        yesterday: 'Gestern',
+        thisWeek: 'Diese Woche',
+        older: 'Älter',
+        bmTitle: '🔖 Bookmarks Vault',
+        bmSubAll: 'Alle gespeicherten Lesezeichen im Ordnerbaum',
+        bmAllCrumb: '🏠 Alle Bookmarks',
+        bmFolders: 'Ordner',
+        bmLinks: 'Links',
+        btnExportHtml: '📤 HTML Export',
+        setTitle: '⚙️ Einstellungen',
+        setSub: 'Auto-Reaper, Whitelist & Wartung',
+        setReaperLbl: 'Auto-Reaper (friert unberührte Comet-Tabs automatisch ein)',
+        setReaperActive: '✅ Auto-Reaper ist AKTIV',
+        setReaperPaused: '⏸ Auto-Reaper ist PAUSIERT — aktivieren',
+        setIdleLbl: 'Idle-Limit in Minuten (Standard: 60 — sanft für 2-Stufen-Betrieb mit Extension)',
+        setMaxTabsLbl: 'Max. offene Tabs (Tab-Cap, Standard: 25)',
+        setMaxRamLbl: 'RAM-Notbremse in GB (Standard: 8.5)',
+        setWlLbl: 'Whitelist-Domains (bleiben in Comet immer offen, eine pro Zeile)',
+        setSave: '💾 Speichern',
+        setOptimizeNow: '⚡ Jetzt optimieren',
+        setLoadThumbs: '🖼️ Fehlende Vorschaubilder laden',
+        toastSaved: '💾 Einstellungen gespeichert',
+        bakTitle: '💾 Backup, Export & Import Center',
+        bakSub: 'Automatische & manuelle Vault-Backups, selektiver Standard-Export & universeller Import',
+        bakAutoCard: '🛡️ Automatische & Manuelle Backups',
+        bakAutoHint: 'Speichert komprimierte Voll-Backups im lokalen Ordner. Vor jedem Restore wird automatisch ein Pre-Restore-Snapshot angelegt.',
+        bakEnableLbl: 'Automatische Backups aktivieren',
+        bakIntervalLbl: 'Intervall',
+        bakKeepLbl: 'Auto-Backups behalten',
+        bakFmtLbl: 'Standard-Format',
+        bakDirLbl: 'Zielordner (leer = Standard ~/.tab-os/backups)',
+        bakSaveCfg: '💾 Backup-Plan speichern',
+        bakCreateSql: '💾 Backup jetzt (SQLite .db.gz)',
+        bakCreateJson: '📄 Backup jetzt (JSON .json.gz)',
+        bakListEmpty: 'Noch keine Backups vorhanden.',
+        bakColFile: 'Datei',
+        bakColKind: 'Typ',
+        bakColSize: 'Größe',
+        bakColDate: 'Datum',
+        bakColActions: 'Aktionen',
+        bakRestoreConfirm: 'Backup „{name}“ wirklich wiederherstellen?\n\nDie aktuelle Datenbank wird zuvor automatisch als pre-restore-*.db.gz gesichert.',
+        bakRestoredToast: '✅ Backup wiederhergestellt ({name})',
+        bakCreatedToast: '💾 Backup erstellt: {name}',
+        bakDeletedToast: '🗑️ Backup gelöscht: {name}',
+        expCard: '📤 Selektiver & Voll-Export',
+        expHint: 'Exportiere alle Daten oder nur einen Teilbereich in kompatiblen Standards (Chrome/Firefox HTML, JSON, Obsidian Markdown, Excel CSV, OneTab TXT).',
+        expScopeLbl: 'Bereich (Was exportieren?)',
+        expScopeAll: 'Alles (Ghost-Tabs, Sessions & Bookmarks)',
+        expScopeGhost: 'Nur Ghost-Tabs',
+        expScopeSessions: 'Nur Workspace-Sessions',
+        expScopeBookmarks: 'Nur Bookmarks',
+        expScopeFolder: 'Bestimmter Ordner / Pfad',
+        expFolderLbl: 'Ordnername oder Pfad',
+        expFolderPh: 'z.B. Arbeit/Recherche',
+        expFmtLbl: 'Dateiformat / Standard',
+        expBtn: '⬇️ Export herunterladen',
+        impCard: '📥 Universeller Auto-Detect Import',
+        impHint: 'Erkennt automatisch Chrome/Firefox Bookmarks (.html), Session Buddy (.json), Chrome Bookmarks (.json), Ghost-Tab OS (.json), CSV, Markdown und OneTab TXT.',
+        impDrop: '📁 Datei hier ablegen oder klicken zum Auswählen (.html, .json, .csv, .md, .txt)',
+        impKindLbl: 'Ziel-Typ überschreiben (optional)',
+        impKindAuto: 'Automatisch erkennen',
+        impFolderLbl: 'Ziel-Ordner zuweisen (optional)',
+        impFolderPh: 'leer = Original-Ordner behalten',
+        impSuccess: '✅ Import fertig ({fmt}): {imported} importiert, {skipped} übersprungen (von {total})',
+        impReading: '⏳ Importiere Datei…',
+      },
+      en: {
+        searchPh: 'Search live tabs, ghost tabs & bookmarks (⌘K)...',
+        btnFreezeInactive: '❄️ Freeze Inactive',
+        btnFreezeInactiveTitle: 'Freeze & close all Comet windows except window 1',
+        viewToggleTitle: 'Switch layout',
+        btnCards: '🃏 Cards',
+        btnList: '☰ List',
+        themeTitle: 'Toggle light / dark theme',
+        navViews: 'Views',
+        navGhost: 'Ghost Tabs',
+        navLive: 'Live in Comet',
+        navSessions: 'Sessions',
+        navClusters: 'By Domain',
+        navBookmarks: 'Bookmarks',
+        navBackup: 'Backup & Export',
+        navSettings: 'Settings',
+        navTopics: 'Topics',
+        navTopSites: 'Top Sites',
+        btnSnapshotAll: '📸 Snapshot all tabs',
+        btnBackfillThumbs: '🖼️ Fetch thumbnails',
+        reaperOn: '🤖 Auto-Reaper: ON ({min}m)',
+        reaperOff: '🤖 Auto-Reaper: OFF',
+        undo: '↩ Undo',
+        minAgo: '{n}m ago',
+        hrAgo: '{n}h ago',
+        savedBucket: 'Saved',
+        today: 'Today',
+        yesterday: 'Yesterday',
+        thisWeek: 'This Week',
+        older: 'Older',
+        bmTitle: '🔖 Bookmarks Vault',
+        bmSubAll: 'All saved bookmarks in folder tree',
+        bmAllCrumb: '🏠 All Bookmarks',
+        bmFolders: 'Folders',
+        bmLinks: 'Links',
+        btnExportHtml: '📤 HTML Export',
+        setTitle: '⚙️ Settings',
+        setSub: 'Auto-Reaper, Whitelist & Maintenance',
+        setReaperLbl: 'Auto-Reaper (automatically freezes idle Comet tabs)',
+        setReaperActive: '✅ Auto-Reaper is ACTIVE',
+        setReaperPaused: '⏸ Auto-Reaper is PAUSED — enable',
+        setIdleLbl: 'Idle limit in minutes (Default: 60 — gentle 2-stage flow with Extension)',
+        setMaxTabsLbl: 'Max open tabs (Tab cap, Default: 25)',
+        setMaxRamLbl: 'RAM emergency threshold in GB (Default: 8.5)',
+        setWlLbl: 'Whitelist domains (always stay open in Comet, one per line)',
+        setSave: '💾 Save',
+        setOptimizeNow: '⚡ Optimize now',
+        setLoadThumbs: '🖼️ Load missing thumbnails',
+        toastSaved: '💾 Settings saved',
+        bakTitle: '💾 Backup, Export & Import Center',
+        bakSub: 'Scheduled & manual vault backups, selective standard exports & universal auto-detect import',
+        bakAutoCard: '🛡️ Automatic & Manual Backups',
+        bakAutoHint: 'Stores compressed full backups locally. Automatically snapshots your live DB before any restore.',
+        bakEnableLbl: 'Enable scheduled auto-backups',
+        bakIntervalLbl: 'Interval',
+        bakKeepLbl: 'Auto-backups to keep',
+        bakFmtLbl: 'Default format',
+        bakDirLbl: 'Backup folder (empty = default ~/.tab-os/backups)',
+        bakSaveCfg: '💾 Save backup schedule',
+        bakCreateSql: '💾 Backup now (SQLite .db.gz)',
+        bakCreateJson: '📄 Backup now (JSON .json.gz)',
+        bakListEmpty: 'No backups found yet.',
+        bakColFile: 'File',
+        bakColKind: 'Type',
+        bakColSize: 'Size',
+        bakColDate: 'Date',
+        bakColActions: 'Actions',
+        bakRestoreConfirm: 'Restore backup "{name}" now?\n\nYour current database will be backed up first as pre-restore-*.db.gz.',
+        bakRestoredToast: '✅ Backup restored ({name})',
+        bakCreatedToast: '💾 Backup created: {name}',
+        bakDeletedToast: '🗑️ Backup deleted: {name}',
+        expCard: '📤 Selective & Full Export',
+        expHint: 'Export everything or just a slice in portable formats (Chrome/Firefox Netscape HTML, JSON, Obsidian Markdown, Excel CSV, OneTab TXT).',
+        expScopeLbl: 'Scope (What to export)',
+        expScopeAll: 'Everything (Ghost Tabs, Sessions & Bookmarks)',
+        expScopeGhost: 'Ghost Tabs only',
+        expScopeSessions: 'Workspace Sessions only',
+        expScopeBookmarks: 'Bookmarks only',
+        expScopeFolder: 'Specific folder / path',
+        expFolderLbl: 'Folder name or path',
+        expFolderPh: 'e.g. Work/Research',
+        expFmtLbl: 'File format / standard',
+        expBtn: '⬇️ Download export',
+        impCard: '📥 Universal Auto-Detect Import',
+        impHint: 'Auto-detects Chrome/Firefox Bookmarks (.html), Session Buddy (.json), Chrome Bookmarks (.json), Ghost-Tab OS (.json), CSV, Markdown, and OneTab TXT.',
+        impDrop: '📁 Drop file here or click to choose (.html, .json, .csv, .md, .txt)',
+        impKindLbl: 'Override target kind (optional)',
+        impKindAuto: 'Auto-detect from file',
+        impFolderLbl: 'Assign target folder (optional)',
+        impFolderPh: 'empty = keep original folders',
+        impSuccess: '✅ Import complete ({fmt}): {imported} imported, {skipped} skipped (of {total})',
+        impReading: '⏳ Importing file…',
+      }
+    };
+    let lang = localStorage.getItem('gtos_lang') || ((navigator.language || '').toLowerCase().startsWith('de') ? 'de' : 'en');
+    function t(key, vars = {}) {
+      let s = (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+      for (const [k, v] of Object.entries(vars)) {
+        s = s.replaceAll(`{${k}}`, String(v));
+      }
+      return s;
+    }
+    function applyLang() {
+      document.documentElement.lang = lang;
+      const lb = document.getElementById('langBtn');
+      if (lb) lb.textContent = lang.toUpperCase();
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        el.textContent = t(el.dataset.i18n);
+      });
+      document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+        el.placeholder = t(el.dataset.i18nPlaceholder);
+      });
+      document.querySelectorAll('[data-i18n-title]').forEach(el => {
+        el.title = t(el.dataset.i18nTitle);
+      });
+    }
+    function toggleLang() {
+      lang = lang === 'de' ? 'en' : 'de';
+      localStorage.setItem('gtos_lang', lang);
+      applyLang();
+      if (overview) renderChrome();
+      renderCurrent();
+    }
+    applyLang();
     applyTheme();
     applyViewButtons();
 
@@ -1066,7 +1340,7 @@
       if (undoFn) {
         const btn = document.createElement('button');
         btn.className = 'toast-undo';
-        btn.textContent = '↩ Rückgängig';
+        btn.textContent = t('undo');
         btn.onclick = () => { el.classList.remove('show'); undoFn(); };
         el.appendChild(btn);
       }
@@ -1086,20 +1360,20 @@
       if (!ts) return '';
       const d = new Date(ts * 1000);
       const diff = (Date.now() - d.getTime()) / 1000;
-      if (diff < 3600) return `vor ${Math.max(1, Math.round(diff/60))} Min`;
-      if (diff < 86400) return `vor ${Math.round(diff/3600)} Std`;
-      return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+      if (diff < 3600) return t('minAgo', { n: Math.max(1, Math.round(diff / 60)) });
+      if (diff < 86400) return t('hrAgo', { n: Math.round(diff / 3600) });
+      return d.toLocaleDateString(lang === 'de' ? 'de-DE' : 'en-US', { day: '2-digit', month: '2-digit', year: '2-digit' });
     }
 
     function timeBucket(ts) {
-      if (!ts) return 'Gespeichert';
+      if (!ts) return t('savedBucket');
       const now = new Date();
       const d = new Date(ts * 1000);
       const diffDays = Math.floor((now.setHours(0,0,0,0) - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
-      if (diffDays <= 0) return 'Heute';
-      if (diffDays === 1) return 'Gestern';
-      if (diffDays <= 7) return 'Diese Woche';
-      return 'Älter';
+      if (diffDays <= 0) return t('today');
+      if (diffDays === 1) return t('yesterday');
+      if (diffDays <= 7) return t('thisWeek');
+      return t('older');
     }
 
     function extractYtId(url) {
@@ -1176,7 +1450,7 @@
       });
 
       const rb = document.getElementById('reaperBtn');
-      rb.textContent = cfg.auto_reaper_enabled ? `🤖 Auto-Reaper: AN (${cfg.idle_minutes}m)` : '🤖 Auto-Reaper: AUS';
+      rb.textContent = cfg.auto_reaper_enabled ? t('reaperOn', { min: cfg.idle_minutes }) : t('reaperOff');
 
       // Sidebar Tags
       document.getElementById('sbTags').innerHTML = (s.top_tags || []).map(x => `
@@ -1252,6 +1526,7 @@
       else if (currentTab === 'sessions') renderSessions();
       else if (currentTab === 'clusters') await renderClusters();
       else if (currentTab === 'bookmarks') await renderBookmarkTree();
+      else if (currentTab === 'backup') await renderBackupCenter();
       else if (currentTab === 'settings') renderSettings();
     }
 
@@ -1582,13 +1857,13 @@
 
     async function renderBookmarkTree() {
       const prefix = activeFilter.folder || '';
-      document.getElementById('stageTitle').textContent = `🔖 Bookmarks Vault`;
-      document.getElementById('stageSub').textContent = prefix || 'Alle gespeicherten Lesezeichen im Ordnerbaum';
+      document.getElementById('stageTitle').textContent = t('bmTitle');
+      document.getElementById('stageSub').textContent = prefix || t('bmSubAll');
 
       const res = await api('/api/folders?' + new URLSearchParams({ prefix, limit: '100' }).toString());
       searchResults = res.items || [];
       selectedIdx = 0;
-      document.getElementById('searchMeta').textContent = `${res.total_recursive.toLocaleString('de-DE')} · ${res.elapsed_ms} ms`;
+      document.getElementById('searchMeta').textContent = `${res.total_recursive.toLocaleString(lang === 'de' ? 'de-DE' : 'en-US')} · ${res.elapsed_ms} ms`;
 
       const safePrefixJs = jsAttr(prefix);
       if (prefix) {
@@ -1598,6 +1873,11 @@
             🪟 Ordner im Fenster öffnen (${openCount < (res.direct_count || res.total_recursive) ? `erste ${openCount}` : openCount})
           </button>
           <button onclick="promptAddLinkToFolder(${safePrefixJs})">➕ Link reinwerfen</button>
+          <button onclick="triggerExport('folder', ${safePrefixJs}, 'html')">${t('btnExportHtml')}</button>
+        `;
+      } else {
+        document.getElementById('stageActions').innerHTML = `
+          <button onclick="triggerExport('bookmarks', '', 'html')">${t('btnExportHtml')}</button>
         `;
       }
 
@@ -1862,42 +2142,264 @@
     }
 
     function renderSettings() {
-      document.getElementById('stageTitle').textContent = `⚙️ Einstellungen`;
-      document.getElementById('stageSub').textContent = 'Auto-Reaper, Whitelist & Wartung';
+      document.getElementById('stageTitle').textContent = t('setTitle');
+      document.getElementById('stageSub').textContent = t('setSub');
       const cfg = overview.config;
       document.getElementById('content').innerHTML = `
         <div class="settings-box">
           <div>
-            <label>Auto-Reaper (friert unberührte Comet-Tabs automatisch ein)</label>
+            <label>${t('setReaperLbl')}</label>
             <button class="${cfg.auto_reaper_enabled ? 'primary' : ''}" onclick="toggleReaper()">
-              ${cfg.auto_reaper_enabled ? '✅ Auto-Reaper ist AKTIV' : '⏸ Auto-Reaper ist PAUSIERT — aktivieren'}
+              ${cfg.auto_reaper_enabled ? t('setReaperActive') : t('setReaperPaused')}
             </button>
           </div>
           <div>
-            <label>Idle-Limit in Minuten (Standard: 60 — sanft für 2-Stufen-Betrieb mit Extension)</label>
+            <label>${t('setIdleLbl')}</label>
             <input id="cfgIdle" type="number" min="3" max="1440" value="${cfg.idle_minutes}" />
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
             <div>
-              <label>Max. offene Tabs (Tab-Cap, Standard: 25)</label>
+              <label>${t('setMaxTabsLbl')}</label>
               <input id="cfgMaxTabs" type="number" min="5" max="100" value="${cfg.max_live_tabs || 25}" />
             </div>
             <div>
-              <label>RAM-Notbremse in GB (Standard: 8.5)</label>
+              <label>${t('setMaxRamLbl')}</label>
               <input id="cfgMaxRam" type="number" step="0.5" min="2.5" max="32" value="${cfg.max_comet_ram_gb || 8.5}" />
             </div>
           </div>
           <div>
-            <label>Whitelist-Domains (bleiben in Comet immer offen, eine pro Zeile)</label>
+            <label>${t('setWlLbl')}</label>
             <textarea id="cfgWl" rows="7">${(cfg.whitelist_domains || []).join('\n')}</textarea>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap">
-            <button class="primary" onclick="saveSettings()">💾 Speichern</button>
-            <button onclick="runReaperNow()">⚡ Jetzt optimieren</button>
-            <button onclick="backfillThumbs()">🖼️ Fehlende Vorschaubilder laden</button>
+            <button class="primary" onclick="saveSettings()">${t('setSave')}</button>
+            <button onclick="runReaperNow()">${t('setOptimizeNow')}</button>
+            <button onclick="backfillThumbs()">${t('setLoadThumbs')}</button>
           </div>
         </div>
       `;
+    }
+
+    function triggerExport(scope, folder, fmt) {
+      const params = new URLSearchParams({ scope: scope || 'all', fmt: fmt || 'json' });
+      if (folder) params.set('folder', folder);
+      window.location.href = '/api/export?' + params.toString();
+    }
+
+    let lastImportNotice = '';
+
+    async function renderBackupCenter() {
+      document.getElementById('stageTitle').textContent = t('bakTitle');
+      document.getElementById('stageSub').textContent = t('bakSub');
+      const cfg = (overview && overview.config) || {};
+      const bakData = await fetch('/api/backups').then(r => r.json()).catch(() => ({ ok: false, backups: [], dir: '' }));
+      const backups = bakData.backups || [];
+      const bdir = bakData.dir || cfg.auto_backup_dir || '';
+      const iv = Number(cfg.auto_backup_interval_hours || 24);
+      const keep = Number(cfg.auto_backup_keep_count || 7);
+      const bfmt = cfg.auto_backup_format || 'sqlite_gz';
+      const benabled = cfg.auto_backup_enabled !== false;
+
+      const listHtml = backups.length
+        ? `<div style="overflow-x:auto"><table class="backup-table">
+            <thead><tr>
+              <th>${t('bakColFile')}</th><th>${t('bakColKind')}</th><th>${t('bakColSize')}</th><th>${t('bakColDate')}</th><th>${t('bakColActions')}</th>
+            </tr></thead>
+            <tbody>
+              ${backups.map(b => {
+                const bn = jsAttr(b.name);
+                const dstr = new Date((b.created_at || 0) * 1000).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
+                return `<tr>
+                  <td style="font-family:var(--mono);font-size:12px">${esc(b.name)}</td>
+                  <td><span class="badge-kind ${esc(b.kind)}">${esc(b.kind)}</span></td>
+                  <td>${esc(b.size_mb)} MB</td>
+                  <td>${esc(dstr)}</td>
+                  <td style="display:flex;gap:6px;flex-wrap:wrap">
+                    <a class="sm" style="text-decoration:none;border:1px solid var(--border);border-radius:6px;padding:3px 7px;color:var(--text)" href="/api/backups/download?name=${encodeURIComponent(b.name)}">⬇️</a>
+                    <button class="sm" onclick="restoreBackupNow(${bn})">♻️</button>
+                    <button class="sm" onclick="deleteBackupNow(${bn})">🗑️</button>
+                  </td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table></div>`
+        : `<p class="hint">${t('bakListEmpty')}</p>`;
+
+      document.getElementById('content').innerHTML = `
+        <div class="backup-grid">
+          <div class="backup-card" style="grid-column: 1 / -1">
+            <h3>${t('bakAutoCard')}</h3>
+            <p class="hint">${t('bakAutoHint')} (${esc(bdir)})</p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;align-items:end">
+              <div>
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                  <input id="bakEnabled" type="checkbox" ${benabled ? 'checked' : ''} style="width:auto" />
+                  <span>${t('bakEnableLbl')}</span>
+                </label>
+              </div>
+              <div>
+                <label>${t('bakIntervalLbl')}</label>
+                <select id="bakInterval">
+                  <option value="6" ${iv === 6 ? 'selected' : ''}>6 h</option>
+                  <option value="12" ${iv === 12 ? 'selected' : ''}>12 h</option>
+                  <option value="24" ${iv === 24 ? 'selected' : ''}>24 h</option>
+                  <option value="72" ${iv === 72 ? 'selected' : ''}>72 h</option>
+                  <option value="168" ${iv === 168 ? 'selected' : ''}>168 h (7d)</option>
+                </select>
+              </div>
+              <div>
+                <label>${t('bakKeepLbl')}</label>
+                <input id="bakKeep" type="number" min="1" max="100" value="${keep}" />
+              </div>
+              <div>
+                <label>${t('bakFmtLbl')}</label>
+                <select id="bakFmt">
+                  <option value="sqlite_gz" ${bfmt === 'sqlite_gz' ? 'selected' : ''}>SQLite (.db.gz)</option>
+                  <option value="json_gz" ${bfmt === 'json_gz' ? 'selected' : ''}>JSON (.json.gz)</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label>${t('bakDirLbl')}</label>
+              <input id="bakDir" type="text" value="${esc(cfg.auto_backup_dir || '')}" placeholder="~/.tab-os/backups" />
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="primary" onclick="saveBackupConfig()">${t('bakSaveCfg')}</button>
+              <button onclick="createBackupNow('sqlite_gz')">${t('bakCreateSql')}</button>
+              <button onclick="createBackupNow('json_gz')">${t('bakCreateJson')}</button>
+            </div>
+            ${listHtml}
+          </div>
+
+          <div class="backup-card">
+            <h3>${t('expCard')}</h3>
+            <p class="hint">${t('expHint')}</p>
+            <div>
+              <label>${t('expScopeLbl')}</label>
+              <select id="expScope" onchange="document.getElementById('expFolderWrap').style.display = this.value === 'folder' ? 'block' : 'none'">
+                <option value="all">${t('expScopeAll')}</option>
+                <option value="ghost_tabs">${t('expScopeGhost')}</option>
+                <option value="sessions">${t('expScopeSessions')}</option>
+                <option value="bookmarks">${t('expScopeBookmarks')}</option>
+                <option value="folder">${t('expScopeFolder')}</option>
+              </select>
+            </div>
+            <div id="expFolderWrap" style="display:none">
+              <label>${t('expFolderLbl')}</label>
+              <input id="expFolder" type="text" placeholder="${t('expFolderPh')}" />
+            </div>
+            <div>
+              <label>${t('expFmtLbl')}</label>
+              <select id="expFmt">
+                <option value="html">Netscape Bookmarks (.html — Chrome/Firefox/Safari)</option>
+                <option value="json">Ghost-Tab OS Portable (.json)</option>
+                <option value="md">Markdown (.md — Obsidian/Notion)</option>
+                <option value="csv">CSV Spreadsheet (.csv — Excel UTF-8)</option>
+                <option value="txt">OneTab URL List (.txt)</option>
+              </select>
+            </div>
+            <button class="primary" onclick="runSelectedExport()">${t('expBtn')}</button>
+          </div>
+
+          <div class="backup-card">
+            <h3>${t('impCard')}</h3>
+            <p class="hint">${t('impHint')}</p>
+            <div class="drop-zone" id="impDropZone"
+                 onclick="document.getElementById('impFileInput').click()"
+                 ondragover="event.preventDefault(); this.classList.add('drag-over')"
+                 ondragleave="this.classList.remove('drag-over')"
+                 ondrop="handleImportDrop(event)">
+              ${t('impDrop')}
+              <input id="impFileInput" type="file" accept=".html,.htm,.json,.csv,.md,.txt" style="display:none" onchange="handleImportFileInput(this)" />
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <div>
+                <label>${t('impKindLbl')}</label>
+                <select id="impTargetKind">
+                  <option value="">${t('impKindAuto')}</option>
+                  <option value="ghost_tab">Ghost-Tab</option>
+                  <option value="bookmark">Bookmark</option>
+                  <option value="session">Session</option>
+                </select>
+              </div>
+              <div>
+                <label>${t('impFolderLbl')}</label>
+                <input id="impTargetFolder" type="text" placeholder="${t('impFolderPh')}" />
+              </div>
+            </div>
+            <div id="impResultBanner" style="font-size:12.5px;color:var(--accent);font-weight:600">${esc(lastImportNotice)}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function saveBackupConfig() {
+      await api('/api/config', {
+        auto_backup_enabled: document.getElementById('bakEnabled').checked,
+        auto_backup_interval_hours: parseInt(document.getElementById('bakInterval').value, 10) || 24,
+        auto_backup_keep_count: parseInt(document.getElementById('bakKeep').value, 10) || 7,
+        auto_backup_format: document.getElementById('bakFmt').value || 'sqlite_gz',
+        auto_backup_dir: document.getElementById('bakDir').value.trim(),
+      });
+      toast(t('toastSaved'));
+      await refreshAll(false);
+    }
+    async function createBackupNow(fmt) {
+      const res = await api('/api/backups/create', { fmt });
+      if (res.ok && res.backup) toast(t('bakCreatedToast', { name: res.backup.name }));
+      renderBackupCenter();
+    }
+    async function restoreBackupNow(name) {
+      if (!confirm(t('bakRestoreConfirm', { name }))) return;
+      const res = await api('/api/backups/restore', { name });
+      if (res.ok) {
+        toast(t('bakRestoredToast', { name }));
+        await refreshAll(false);
+      } else {
+        toast(`❌ ${res.error || 'Restore failed'}`);
+      }
+    }
+    async function deleteBackupNow(name) {
+      const res = await api('/api/backups/delete', { name });
+      if (res.ok) toast(t('bakDeletedToast', { name }));
+      renderBackupCenter();
+    }
+    function runSelectedExport() {
+      const scope = document.getElementById('expScope').value;
+      const fmt = document.getElementById('expFmt').value;
+      const folder = document.getElementById('expFolder') ? document.getElementById('expFolder').value.trim() : '';
+      triggerExport(scope, folder, fmt);
+    }
+    function handleImportDrop(ev) {
+      ev.preventDefault();
+      document.getElementById('impDropZone').classList.remove('drag-over');
+      const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+      if (f) importSelectedFile(f);
+    }
+    function handleImportFileInput(input) {
+      const f = input.files && input.files[0];
+      if (f) importSelectedFile(f);
+      input.value = '';
+    }
+    async function importSelectedFile(file) {
+      const banner = document.getElementById('impResultBanner');
+      if (banner) banner.textContent = t('impReading');
+      const content = await file.text();
+      const target_kind = document.getElementById('impTargetKind').value;
+      const target_folder = document.getElementById('impTargetFolder').value.trim();
+      const res = await api('/api/import', { content, fmt: 'auto', target_kind, target_folder });
+      if (res.ok) {
+        lastImportNotice = t('impSuccess', {
+          fmt: res.detected_format,
+          imported: res.imported,
+          skipped: res.skipped,
+          total: res.total_parsed,
+        });
+        toast(lastImportNotice);
+        await refreshAll(false);
+      } else if (banner) {
+        banner.textContent = `❌ ${res.error || 'Import failed'}`;
+      }
     }
 
     // --- Hover & Modal Browser-Window Constellation Preview ---
@@ -2357,7 +2859,7 @@
       const maxRam = parseFloat(document.getElementById('cfgMaxRam').value) || 8.5;
       const wl = document.getElementById('cfgWl').value.split('\n').map(s => s.trim()).filter(Boolean);
       await api('/api/config', { idle_minutes: idle, max_live_tabs: maxTabs, max_comet_ram_gb: maxRam, whitelist_domains: wl });
-      toast('💾 Einstellungen gespeichert');
+      toast(t('toastSaved'));
       refreshAll();
     }
     async function runReaperNow() {

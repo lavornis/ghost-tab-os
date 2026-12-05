@@ -1,18 +1,29 @@
-import { getAllGhostTabs } from './db.js';
+import { getAllGhostTabs, getSettings, saveSettings } from './db.js';
+import { applyI18nDOM, getLang, setLang, t } from './i18n.js';
 
 let allGhosts = [];
+let curLang = getLang();
 
 function showMsg(txt) {
   document.getElementById('msg').textContent = txt;
 }
 
+async function initPopupLang() {
+  const s = await getSettings();
+  curLang = getLang(s.lang);
+  if (s.lang) setLang(s.lang);
+  applyI18nDOM(document, curLang);
+}
+
 async function refreshStats() {
   const [live, ghosts] = await Promise.all([chrome.tabs.query({}), getAllGhostTabs()]);
-  allGhosts = ghosts;
-  const discarded = live.filter((t) => t.discarded).length;
+  allGhosts = ghosts.filter((g) => g.status !== 'thawed');
+  const discarded = live.filter((tb) => tb.discarded).length;
   document.getElementById('liveCount').textContent = String(live.length);
-  document.getElementById('discardCount').textContent = discarded ? `Offen (${discarded} schlafen)` : 'Offene Tabs';
-  document.getElementById('ghostCount').textContent = String(ghosts.length);
+  document.getElementById('discardCount').textContent = discarded
+    ? t('popupOpenTabsSleeping', { d: discarded }, curLang)
+    : t('popupOpenTabs', {}, curLang);
+  document.getElementById('ghostCount').textContent = String(allGhosts.length);
 }
 
 function renderSearch(q) {
@@ -32,7 +43,7 @@ function renderSearch(q) {
     const empty = document.createElement('div');
     empty.className = 'hint';
     empty.style.padding = '6px';
-    empty.textContent = 'Keine Ghost-Tabs gefunden.';
+    empty.textContent = t('popupNoHits', {}, curLang);
     box.appendChild(empty);
     return;
   }
@@ -49,12 +60,19 @@ function renderSearch(q) {
     span.textContent = h.title || h.url;
     row.appendChild(span);
     row.addEventListener('click', async () => {
-      await chrome.runtime.sendMessage({ type: 'THAW_TAB', id: h.id });
+      await chrome.runtime.sendMessage({ type: 'THAW_TAB', id: h.id, popFromGhost: true });
       window.close();
     });
     box.appendChild(row);
   }
 }
+
+document.getElementById('btnLang')?.addEventListener('click', async () => {
+  curLang = setLang(curLang === 'de' ? 'en' : 'de');
+  await saveSettings({ lang: curLang });
+  applyI18nDOM(document, curLang);
+  refreshStats();
+});
 
 document.getElementById('q').addEventListener('input', (e) => renderSearch(e.target.value));
 
@@ -69,32 +87,32 @@ document.getElementById('btnSidePanel').addEventListener('click', async () => {
     if (chrome.sidePanel?.open) await chrome.sidePanel.open({ windowId: win.id });
     window.close();
   } catch (e) {
-    showMsg('Side Panel nicht unterstützt');
+    showMsg(t('popupNoSidePanel', {}, curLang));
   }
 });
 
 document.getElementById('btnFreezeCur').addEventListener('click', async () => {
   const r = await chrome.runtime.sendMessage({ type: 'FREEZE_CURRENT_TAB' });
-  showMsg(r?.ok ? '❄️ Tab mit Screenshot eingefroren!' : 'Spezial-Tab kann nicht eingefroren werden');
+  showMsg(r?.ok ? t('popupTabFrozen', {}, curLang) : t('popupSpecialTab', {}, curLang));
   refreshStats();
 });
 
 document.getElementById('btnFreezeInactive').addEventListener('click', async () => {
   const r = await chrome.runtime.sendMessage({ type: 'FREEZE_INACTIVE_WINDOWS' });
-  showMsg(`🧊 ${r.saved || 0} Tabs aus ${r.windowsClosed || 0} Fenstern eingefroren!`);
+  showMsg(t('toastFreezeInactive', { s: r.saved || 0, w: r.windowsClosed || 0 }, curLang));
   refreshStats();
 });
 
 document.getElementById('btnDiscard').addEventListener('click', async () => {
   const r = await chrome.runtime.sendMessage({ type: 'DISCARD_INACTIVE' });
-  showMsg(`💤 ${r.discarded || 0} Tabs in 0-MB-Schlaf versetzt!`);
+  showMsg(t('popupDiscardMsg', { n: r.discarded || 0 }, curLang));
   refreshStats();
 });
 
 document.getElementById('btnDedup').addEventListener('click', async () => {
   const r = await chrome.runtime.sendMessage({ type: 'DEDUP_TABS' });
-  showMsg(`🧹 ${r.closed || 0} doppelte Tabs geschlossen!`);
+  showMsg(t('toastDedup', { n: r.closed || 0 }, curLang));
   refreshStats();
 });
 
-refreshStats();
+initPopupLang().then(refreshStats);

@@ -15,71 +15,72 @@
 
     <div class="search-wrap">
       <span class="search-ico">🔍</span>
-      <input id="searchInput" type="text" placeholder="Suche über Live-Tabs, Ghost-Tabs, Notizen & Seitentext (⌘K)..." autocomplete="off" />
+      <input id="searchInput" type="text" data-i18n-placeholder="searchPlaceholder" placeholder="Suche über Live-Tabs, Ghost-Tabs, Notizen & Seitentext (⌘K)..." autocomplete="off" />
       <span class="search-meta" id="searchMeta"></span>
     </div>
 
     <div class="top-right">
       <span class="pill" id="livePill">– Tabs</span>
-      <button id="btnFreezeInactive" class="freeze">❄️ Inaktive einfrieren</button>
+      <button id="btnFreezeInactive" class="freeze" data-i18n="freezeInactive">❄️ Inaktive einfrieren</button>
       <div class="seg">
-        <button id="btnCards" class="active">🃏 Karten</button>
-        <button id="btnList">☰ Liste</button>
+        <button id="btnCards" class="active" data-i18n="cards">🃏 Karten</button>
+        <button id="btnList" data-i18n="list">☰ Liste</button>
       </div>
-      <button id="btnTheme" title="Hell / Dunkel">🌙</button>
+      <button id="btnLang" data-i18n-title="langTitle" title="Deutsch / English">DE</button>
+      <button id="btnTheme" data-i18n-title="themeTitle" title="Hell / Dunkel">🌙</button>
     </div>
   </header>
 
   <nav class="sp-nav" id="spNav">
-    <button class="sm" data-tab="ghost">👻 Ghost</button>
-    <button class="sm" data-tab="live">⚡ Live</button>
-    <button class="sm" data-tab="workspaces">📦 Spaces</button>
-    <button class="sm" data-tab="snapshots">🛡 Recovery</button>
+    <button class="sm" data-tab="ghost" data-i18n="spGhost">👻 Ghost</button>
+    <button class="sm" data-tab="live" data-i18n="spLive">⚡ Live</button>
+    <button class="sm" data-tab="workspaces" data-i18n="spSpaces">📦 Spaces</button>
+    <button class="sm" data-tab="snapshots" data-i18n="spRecovery">🛡 Recovery</button>
     <button class="sm" data-tab="settings">⚙️</button>
   </nav>
 
   <div class="workspace">
     <aside class="sidebar">
       <div>
-        <div class="sb-title">Ansichten</div>
+        <div class="sb-title" data-i18n="sbViews">Ansichten</div>
         <div class="sb-item active" data-tab="ghost">
-          <div class="sb-left"><span>👻</span><span>Ghost-Tabs</span></div>
+          <div class="sb-left"><span>👻</span><span data-i18n="navGhost">Ghost-Tabs</span></div>
           <span class="sb-cnt" id="cnt-ghost">0</span>
         </div>
         <div class="sb-item" data-tab="live">
-          <div class="sb-left"><span>⚡</span><span>Live-Tabs</span></div>
+          <div class="sb-left"><span>⚡</span><span data-i18n="navLive">Live-Tabs</span></div>
           <span class="sb-cnt" id="cnt-live">0</span>
         </div>
         <div class="sb-item" data-tab="workspaces">
-          <div class="sb-left"><span>📦</span><span>Workspaces</span></div>
+          <div class="sb-left"><span>📦</span><span data-i18n="navWorkspaces">Workspaces</span></div>
           <span class="sb-cnt" id="cnt-ws">0</span>
         </div>
         <div class="sb-item" data-tab="snapshots">
-          <div class="sb-left"><span>🛡</span><span>Crash-Recovery</span></div>
+          <div class="sb-left"><span>🛡</span><span data-i18n="navSnapshots">Crash-Recovery</span></div>
           <span class="sb-cnt" id="cnt-snaps">0</span>
         </div>
         <div class="sb-item" data-tab="settings">
-          <div class="sb-left"><span>⚙️</span><span>Einstellungen</span></div>
+          <div class="sb-left"><span>⚙️</span><span data-i18n="navSettings">Einstellungen</span></div>
         </div>
       </div>
 
       <div>
-        <div class="sb-title">Workspaces (Drag & Drop)</div>
+        <div class="sb-title" data-i18n="sbWorkspacesDrop">Workspaces (Drag & Drop)</div>
         <div id="sbWorkspaces"></div>
       </div>
 
       <div>
-        <div class="sb-title">Themen</div>
+        <div class="sb-title" data-i18n="sbTopics">Themen</div>
         <div id="sbTags"></div>
       </div>
 
       <div class="sb-footer">
-        <div id="companionPill" class="pill" style="text-align:center;margin-bottom:4px">⚪ Standalone</div>
-        <button id="btnObsidianSync" style="display:none">📝 Obsidian-Digest syncen</button>
-        <button id="btnSnapshotAll">📸 Snapshot alle Fenster</button>
-        <button id="btnDiscard">💤 Inaktive schlafen legen</button>
-        <button id="btnDedup">🧹 Doppelte Tabs schließen</button>
-        <button id="btnNewWs">＋ Neuer Workspace</button>
+        <div id="companionPill" class="pill" style="text-align:center;margin-bottom:4px" data-i18n="standalone">⚪ Standalone</div>
+        <button id="btnObsidianSync" style="display:none" data-i18n="obsidianSync">📝 Obsidian-Digest syncen</button>
+        <button id="btnSnapshotAll" data-i18n="snapshotAll">📸 Snapshot alle Fenster</button>
+        <button id="btnDiscard" data-i18n="discardInactive">💤 Inaktive schlafen legen</button>
+        <button id="btnDedup" data-i18n="dedupTabs">🧹 Doppelte Tabs schließen</button>
+        <button id="btnNewWs" data-i18n="newWsBtn">＋ Neuer Workspace</button>
       </div>
     </aside>
 

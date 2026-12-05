@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.5.0 (2026-12-05) — Full DE/EN i18n & Backup, Export & Universal Import Center
+- **Vollständige Mehrsprachigkeit (Deutsch & Englisch):**
+  - Chrome-Extension (`extension/_locales/{en,de}/messages.json`, `extension/i18n.js`): Chrome-Web-Store-kompatible `_locales/`-Dateien mit `default_locale: "en"`, automatischer Browserspracherkennung sowie direktem **`DE`/`EN`-Umschalter** im Side Panel, Vollbild-Board und Popup.
+  - Companion Web-UI (`companion/ui.html`): Zweisprachige Oberfläche (DE/EN-Umschalter oben rechts neben Theme, persistent in `localStorage`) inkl. lokalisierter Zeitangaben, Ansichten, Einstellungen und Backup-Center.
+- **Automatische & manuelle Vault-Backups (`companion/backup_manager.py`, `companion/server.py`):**
+  - Neuer stündlicher Scheduler im Hintergrund (`maybe_run_scheduled_backup`) mit konfigurierbarem Intervall (`6–168 h`), Aufbewahrungs-Rotation (`auto_backup_keep_count`), frei wählbarem Zielordner sowie wahlweise komprimiertem **SQLite-Snapshot (`.db.gz` via `sqlite3.backup`)** oder **JSON-Backup (`.json.gz`)**.
+  - Sichere Wiederherstellung (`POST /api/backups/restore`) mit automatischem `pre-restore-*.db.gz`-Snapshot der Live-Datenbank und `PRAGMA quick_check`-Validierung vor dem Ersetzen.
+- **Selektiver & Voll-Export in kompatiblen Standards (`GET /api/export` + Extension-Export):**
+  - Exportiert wahlweise den gesamten Vault, nur **Ghost-Tabs**, nur **Sessions**, nur **Bookmarks** oder einen **einzelnen Ordner** als **Netscape Bookmarks HTML** (kompatibel mit Chrome, Firefox, Safari, Edge), **Ghost-Tab Portable JSON**, **Obsidian Markdown (`.md`)**, **Excel CSV (UTF-8 BOM)** oder **OneTab URL-Liste (`.txt`)** — inkl. Netscape-`.html`-Export direkt im Extension-Board.
+- **Universeller Auto-Detect-Import (`POST /api/import` + Drag & Drop):**
+  - Erkennt automatisch Netscape Bookmarks HTML, Ghost-Tab OS JSON, Session Buddy JSON, Chrome Bookmarks JSON, CSV, Markdown und OneTab-/Plain-URL-Listen und importiert sie duplikatsicher in den Vault.
+
 ## v1.4.2 (2026-12-05) — Precision Folder Hover Trigger
 - **Ruhigere Ordner-Ansicht (`companion/ui.html`):** Das Ordner-Vorschau-Popover öffnet sich jetzt gezielt erst beim Überfahren des kleinen **`🪟`**-Symbols rechts an der Ordner-Kachel (~220 ms) statt auf der gesamten Kachelfläche; Drag & Drop funktioniert weiterhin auf dem ganzen Ordner.
 

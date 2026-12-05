@@ -32,6 +32,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "keep_front_window_active_tab": True,
     "enrich_on_freeze": True,
     "auto_update_extension": True,
+    "auto_backup_enabled": True,
+    "auto_backup_interval_hours": 24,
+    "auto_backup_keep_count": 7,
+    "auto_backup_dir": "",
+    "auto_backup_format": "sqlite_gz",
     "whitelist_domains": [
         "mail.google.com",
         "calendar.google.com",

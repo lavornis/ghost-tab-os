@@ -27,6 +27,7 @@ import obsidian_sync
 import rebuild_favicons
 import thumbnails
 import vault
+import backup_manager
 
 UI_PATH = HERE / "ui.html"
 _FAVICON_PNG: bytes | None = None
@@ -42,6 +43,7 @@ def _get_favicon_png() -> bytes:
 
 def _reaper_loop() -> None:
     last_ext_check = 0.0
+    last_backup_check = 0.0
     while True:
         try:
             res = cb.run_reaper_tick()
@@ -69,6 +71,19 @@ def _reaper_loop() -> None:
                         )
             except Exception as exc:
                 print(f"[updater] extension check error: {exc}", flush=True)
+
+        if (now - last_backup_check) > 3600:
+            last_backup_check = now
+            try:
+                cfg = vault.load_config()
+                bak_res = backup_manager.maybe_run_scheduled_backup(cfg)
+                if bak_res:
+                    print(
+                        f"[backup] auto-backup created: {bak_res['name']} ({bak_res['size_mb']} MB)",
+                        flush=True,
+                    )
+            except Exception as exc:
+                print(f"[backup] auto-backup error: {exc}", flush=True)
 
         time.sleep(60)
 
@@ -128,11 +143,29 @@ class TabOSHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _read_json(self) -> dict[str, Any]:
+    def _send_bytes(
+        self,
+        data: bytes,
+        content_type: str,
+        filename: str | None = None,
+        status: int = 200,
+    ) -> None:
+        self.send_response(status)
+        self._send_cors_headers()
+        self.send_header("Content-Type", content_type)
+        if filename:
+            safe_fn = filename.replace('"', "")
+            self.send_header("Content-Disposition", f'attachment; filename="{safe_fn}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_json(self, max_bytes: int = 2_000_000) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0:
             return {}
-        raw = self.rfile.read(min(length, 2_000_000))
+        raw = self.rfile.read(min(length, max_bytes))
         try:
             return json.loads(raw.decode("utf-8"))
         except Exception:
@@ -344,6 +377,42 @@ class TabOSHandler(BaseHTTPRequestHandler):
             self._send_json({"clusters": clusters})
             return
 
+        if path == "/api/backups":
+            cfg = vault.load_config()
+            self._send_json(
+                {
+                    "ok": True,
+                    "dir": str(backup_manager.get_backup_dir(cfg)),
+                    "backups": backup_manager.list_backups(cfg),
+                }
+            )
+            return
+
+        if path == "/api/backups/download":
+            name = (qs.get("name") or [""])[0]
+            try:
+                cfg = vault.load_config()
+                bpath = backup_manager._safe_backup_path(name, cfg)
+                if not bpath.exists():
+                    self._send_json({"ok": False, "error": "Backup not found"}, status=404)
+                    return
+                ctype = "application/gzip" if bpath.name.endswith(".gz") else "application/octet-stream"
+                self._send_bytes(bpath.read_bytes(), ctype, filename=bpath.name)
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if path == "/api/export":
+            scope = (qs.get("scope") or ["all"])[0]
+            fmt = (qs.get("fmt") or ["json"])[0]
+            folder = (qs.get("folder") or [""])[0]
+            try:
+                res = backup_manager.export_vault(scope=scope, fmt=fmt, folder=folder)
+                self._send_bytes(res["data"].encode("utf-8"), res["mime"], filename=res["filename"])
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
         self._send_json({"error": "not found"}, status=404)
 
     def do_POST(self) -> None:
@@ -353,7 +422,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
             return
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
-        body = self._read_json()
+        body = self._read_json(max_bytes=25_000_000 if path == "/api/import" else 2_000_000)
 
         try:
             if path == "/api/focus":
@@ -497,8 +566,35 @@ class TabOSHandler(BaseHTTPRequestHandler):
 
             if path == "/api/config":
                 cfg = vault.load_config()
-                for k in ("auto_reaper_enabled", "idle_minutes", "max_live_tabs", "max_comet_ram_gb", "min_tab_grace_minutes", "enrich_on_freeze", "whitelist_domains"):
-                    if k in body:
+                for k in (
+                    "auto_reaper_enabled",
+                    "idle_minutes",
+                    "max_live_tabs",
+                    "max_comet_ram_gb",
+                    "min_tab_grace_minutes",
+                    "enrich_on_freeze",
+                    "whitelist_domains",
+                    "auto_backup_enabled",
+                    "auto_backup_interval_hours",
+                    "auto_backup_keep_count",
+                    "auto_backup_dir",
+                    "auto_backup_format",
+                ):
+                    if k not in body:
+                        continue
+                    if k == "auto_backup_enabled":
+                        cfg[k] = bool(body[k])
+                    elif k == "auto_backup_interval_hours":
+                        cfg[k] = max(1, min(720, int(body[k])))
+                    elif k == "auto_backup_keep_count":
+                        cfg[k] = max(1, min(100, int(body[k])))
+                    elif k == "auto_backup_dir":
+                        cfg[k] = str(body[k] or "").strip()
+                    elif k == "auto_backup_format":
+                        v = str(body[k] or "sqlite_gz").strip().lower()
+                        if v in ("sqlite_gz", "json_gz"):
+                            cfg[k] = v
+                    else:
                         cfg[k] = body[k]
                 vault.save_config(cfg)
                 self._send_json({"ok": True, "config": cfg})
@@ -537,6 +633,54 @@ class TabOSHandler(BaseHTTPRequestHandler):
             if path == "/api/bridge/update-extension":
                 res = installer.update_extension_from_github(force=bool(body.get("force", False)))
                 self._send_json(res)
+                return
+
+            if path == "/api/backups/create":
+                fmt = str(body.get("fmt") or "sqlite_gz")
+                try:
+                    res = backup_manager.create_backup(fmt=fmt, kind="manual")
+                    self._send_json({"ok": True, "backup": res})
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path == "/api/backups/restore":
+                name = str(body.get("name") or "")
+                try:
+                    res = backup_manager.restore_backup(name)
+                    self._send_json(res)
+                except FileNotFoundError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=404)
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path == "/api/backups/delete":
+                name = str(body.get("name") or "")
+                try:
+                    res = backup_manager.delete_backup(name)
+                    self._send_json(res)
+                except FileNotFoundError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=404)
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path == "/api/import":
+                content = str(body.get("content") or "")
+                fmt = str(body.get("fmt") or "auto")
+                target_kind = str(body.get("target_kind") or "")
+                target_folder = str(body.get("target_folder") or "")
+                try:
+                    res = backup_manager.import_content(
+                        content=content,
+                        fmt=fmt,
+                        target_kind=target_kind,
+                        target_folder=target_folder,
+                    )
+                    self._send_json(res)
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
                 return
 
             self._send_json({"error": "unknown endpoint"}, status=404)

@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.4.2` · **Stand:** 05.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.5.0` · **Stand:** 05.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -100,24 +100,30 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 <!-- AUTO:HTTP_API:START -->
 | Methode | Endpoint | Beschreibung |
 |---|---|---|
+| `GET` | `/api/backups` | Listet gespeicherte lokale Vault-Backups & Zielordner |
+| `GET` | `/api/backups/download` | Lädt ein Backup-Archiv direkt herunter |
 | `GET` | `/api/bridge/check-update` | GitHub-Releases Auto-Update-Prüfung (6 h Cache) |
 | `GET` | `/api/bridge/status` | Status & Version für die Chrome-Extension-Bridge |
 | `GET` | `/api/clusters` | Domain-Cluster mit Vorschau-Items |
-| `GET` | `/api/constellation` | API-Endpunkt |
+| `GET` | `/api/constellation` | Verwandte Tabs desselben Domains/Ordners/Sessions als Konstellation |
+| `GET` | `/api/export` | Selektiver/Voll-Export als Netscape HTML, JSON, Markdown, CSV oder TXT |
 | `GET` | `/api/favicon` | Gecachtes 32×32 PNG-Favicon (`domain`) |
-| `GET` | `/api/folder-preview` | API-Endpunkt |
+| `GET` | `/api/folder-preview` | Schnell-Vorschau der Links eines Bookmark-Ordners |
 | `GET` | `/api/folders` | Hierarchischer Bookmark-Ordnerbaum (`prefix`, `limit`) |
 | `GET` | `/api/health` | Health-Check & Companion-Version |
 | `GET` | `/api/live` | Aktuelle Live-Tabs & Browser-Telemetrie |
 | `GET` | `/api/overview` | Vault-Statistiken, Comet-Telemetrie & Konfiguration |
-| `GET` | `/api/recent-batches` | API-Endpunkt |
+| `GET` | `/api/recent-batches` | Listet zuletzt eingefrorene Batch-Gruppen |
 | `GET` | `/api/search` | SQLite-FTS5 Volltextsuche (`q`, `kind`, `domain`, `folder`, `tag`, `limit`) |
 | `POST` | `/api/backfill-thumbs` | Lädt fehlende 16:9-Vorschaubilder im Hintergrund nach |
-| `POST` | `/api/bookmarks/add` | API-Endpunkt |
+| `POST` | `/api/backups/create` | Erstellt manuelles SQLite- oder JSON-Backup (`.db.gz` / `.json.gz`) |
+| `POST` | `/api/backups/delete` | Löscht ein bestimmtes Backup-Archiv |
+| `POST` | `/api/backups/restore` | Prüft & stellt Backup sicher wieder her (inkl. Pre-Restore-Snapshot) |
+| `POST` | `/api/bookmarks/add` | Fügt Link direkt per API/Drag&Drop in einen Bookmark-Ordner ein |
 | `POST` | `/api/bridge/obsidian-sync` | Schreibt Markdown-Tab-Digest direkt in den Obsidian-Vault |
 | `POST` | `/api/bridge/sync-tab` | Nimmt eingefrorene Tabs inkl. WebP-Screenshot aus der Extension entgegen |
 | `POST` | `/api/bridge/update` | Startet Self-Update über GitHub Releases / Git |
-| `POST` | `/api/bridge/update-extension` | API-Endpunkt |
+| `POST` | `/api/bridge/update-extension` | Aktualisiert die lokale Extension aus GitHub Releases |
 | `POST` | `/api/config` | Aktualisiert Companion-Einstellungen (`config.json`) |
 | `POST` | `/api/context-swap` | Tauscht aktives Fenster gegen gespeicherte Session |
 | `POST` | `/api/focus` | Fokussiert einen Live-Tab |
@@ -125,15 +131,16 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `POST` | `/api/freeze-inactive` | Friert alle inaktiven Fenster ein & schließt sie |
 | `POST` | `/api/freeze-tab` | Friert einen einzelnen Tab ein |
 | `POST` | `/api/freeze-window` | Friert ein bestimmtes Fenster als Workspace-Session ein |
+| `POST` | `/api/import` | Universeller Auto-Detect-Import (Netscape HTML, JSON, Session Buddy, CSV, MD, TXT) |
 | `POST` | `/api/item-action` | Pin / Archive / Trash auf einem Item |
-| `POST` | `/api/open-folder` | API-Endpunkt |
+| `POST` | `/api/open-folder` | Öffnet alle Links eines Bookmark-Ordners in einem Browser-Fenster |
 | `POST` | `/api/open-url` | Öffnet eine beliebige URL im Browser |
-| `POST` | `/api/reaper/tick` | API-Endpunkt |
+| `POST` | `/api/reaper/tick` | Führt sofort einen Idle/RAM-Reaper-Prüflauf aus |
 | `POST` | `/api/slim-bookmarks` | Smart-Hybrid-Slimmer für Chromium-Bookmarks |
 | `POST` | `/api/snapshot-all` | Nicht-destruktiver Snapshot aller offenen Fenster |
 | `POST` | `/api/thaw` | Taut einen Ghost-Tab oder Bookmark im Browser auf |
-| `POST` | `/api/thaw-batch` | API-Endpunkt |
-| `POST` | `/api/thaw-constellation` | API-Endpunkt |
+| `POST` | `/api/thaw-batch` | Taut mehrere Items gebündelt wieder auf |
+| `POST` | `/api/thaw-constellation` | Stellt eine gesamte Tab-Konstellation im neuen Fenster wieder her |
 <!-- AUTO:HTTP_API:END -->
 
 ### 4.3 CLI-Befehle (`tabos` / `ghost-tab-companion`)

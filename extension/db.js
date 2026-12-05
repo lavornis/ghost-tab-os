@@ -9,6 +9,7 @@ const DB_NAME = 'ghost_tab_os_v1';
 const DB_VERSION = 1;
 
 export const DEFAULT_SETTINGS = {
+  lang: '',                  // '' = auto-detect ('de' | 'en')
   theme: 'light',            // 'light' | 'dark'
   viewMode: 'cards',         // 'cards' | 'list'
   softDiscardEnabled: true,  // Stage 1: chrome.tabs.discard() (0 MB RAM, stays in strip)

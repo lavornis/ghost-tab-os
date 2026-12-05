@@ -38,13 +38,34 @@ def sync_manifest_version(ver: str) -> None:
         MANIFEST_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def _load_locale_messages(locale: str = "de") -> dict[str, str]:
+    loc_file = ROOT / "extension" / "_locales" / locale / "messages.json"
+    if not loc_file.exists():
+        return {}
+    try:
+        raw = json.loads(loc_file.read_text(encoding="utf-8"))
+        return {k: str(v.get("message") or "") for k, v in raw.items() if isinstance(v, dict)}
+    except Exception:
+        return {}
+
+
+def _resolve_msg(val: str, msgs_de: dict[str, str], msgs_en: dict[str, str]) -> str:
+    m = re.fullmatch(r"__MSG_([A-Za-z0-9_]+)__", str(val or "").strip())
+    if not m:
+        return val
+    key = m.group(1)
+    return msgs_de.get(key) or msgs_en.get(key) or val
+
+
 def extract_shortcuts() -> str:
     data = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
+    msgs_de = _load_locale_messages("de")
+    msgs_en = _load_locale_messages("en")
     cmds = data.get("commands") or {}
     lines = ["| Tastenkürzel | Funktion |", "|---|---|"]
     for name, info in cmds.items():
         key = (info.get("suggested_key") or {}).get("default", "–")
-        desc = info.get("description", name)
+        desc = _resolve_msg(info.get("description", name), msgs_de, msgs_en)
         lines.append(f"| `{key}` | {desc} |")
     omni = (data.get("omnibox") or {}).get("keyword")
     if omni:
@@ -84,6 +105,22 @@ def extract_http_endpoints() -> str:
         "/api/config": "Aktualisiert Companion-Einstellungen (`config.json`)",
         "/api/slim-bookmarks": "Smart-Hybrid-Slimmer für Chromium-Bookmarks",
         "/api/backfill-thumbs": "Lädt fehlende 16:9-Vorschaubilder im Hintergrund nach",
+        "/api/backups": "Listet gespeicherte lokale Vault-Backups & Zielordner",
+        "/api/backups/create": "Erstellt manuelles SQLite- oder JSON-Backup (`.db.gz` / `.json.gz`)",
+        "/api/backups/restore": "Prüft & stellt Backup sicher wieder her (inkl. Pre-Restore-Snapshot)",
+        "/api/backups/delete": "Löscht ein bestimmtes Backup-Archiv",
+        "/api/backups/download": "Lädt ein Backup-Archiv direkt herunter",
+        "/api/export": "Selektiver/Voll-Export als Netscape HTML, JSON, Markdown, CSV oder TXT",
+        "/api/import": "Universeller Auto-Detect-Import (Netscape HTML, JSON, Session Buddy, CSV, MD, TXT)",
+        "/api/constellation": "Verwandte Tabs desselben Domains/Ordners/Sessions als Konstellation",
+        "/api/folder-preview": "Schnell-Vorschau der Links eines Bookmark-Ordners",
+        "/api/open-folder": "Öffnet alle Links eines Bookmark-Ordners in einem Browser-Fenster",
+        "/api/bookmarks/add": "Fügt Link direkt per API/Drag&Drop in einen Bookmark-Ordner ein",
+        "/api/recent-batches": "Listet zuletzt eingefrorene Batch-Gruppen",
+        "/api/thaw-batch": "Taut mehrere Items gebündelt wieder auf",
+        "/api/thaw-constellation": "Stellt eine gesamte Tab-Konstellation im neuen Fenster wieder her",
+        "/api/reaper/tick": "Führt sofort einen Idle/RAM-Reaper-Prüflauf aus",
+        "/api/bridge/update-extension": "Aktualisiert die lokale Extension aus GitHub Releases",
     }
     for ep in gets:
         lines.append(f"| `GET` | `{ep}` | {desc_map.get(ep, 'API-Endpunkt')} |")
