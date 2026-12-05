@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.5.2 (2026-12-05) — DESIGN.md, MCP v1.5, Local A2A Card & UI Polish
+- **Design-System ([DESIGN.md](DESIGN.md)):** Verbindliche Dokumentation für die `5C`-Markenidentität, Light/Dark-CSS-Tokens, Typografie, Layout-Invarianten und MV3-CSP-/Offline-Regeln.
+- **MCP-Server v1.5 (`companion/mcp_server.py`):** 4 neue lokale KI-Agenten-Tools (`ghost_tab_get_constellation`, `ghost_tab_list_backups`, `ghost_tab_create_backup`, `ghost_tab_export` mit `max_chars`-Limit) inkl. Doku-Sync-Fix (`scripts/sync_docs.py`).
+- **Lokale A2A Discovery Card (`GET /.well-known/agent.json`):** Maschinell lesbare Fähigkeitenbeschreibung unter `http://127.0.0.1:4884/.well-known/agent.json`.
+- **Browser-Audit-Feinschliff (`companion/server.py`, `companion/ui.html`):** HTTP-200-Favicon-Fallback statt 404, sauberer Checkbox-Abstand bei Karten-Vorschauen (`.v-fb-head`) und responsives Topbar-/Backup-Grid für schmale Fenster.
+
 ## v1.5.1 (2026-12-05) — New Balloon Brand Identity (5C)
 - **Neues Produkt- & Store-Logo (`5C` — Abendgold, Amethyst & Seiden-Koralle):**
   - Ersetzt das bisherige Blitz-Symbol durch das farbige Ballon-Logo als Symbol für schwereloses Abheben ohne Tab-Ballast: aktualisierte Extension-Icons (`16/32/48/128 px`), offizielles Chrome-Web-Store-Händlersymbol ([`docs/store-assets/store-icon-128x128.png`](docs/store-assets/store-icon-128x128.png)) sowie aufgefrischte 440×280-Werbekachel ([`docs/store-assets/store-promo-440x280.png`](docs/store-assets/store-promo-440x280.png)).
