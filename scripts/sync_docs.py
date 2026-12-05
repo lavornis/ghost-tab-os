@@ -131,10 +131,9 @@ def extract_http_endpoints() -> str:
 
 def extract_mcp_tools() -> str:
     src = MCP_FILE.read_text(encoding="utf-8")
-    names = re.findall(r'"name":\s*"(ghost_tab_[^"]+)"', src)
-    descs = re.findall(r'"description":\s*"([^"]+)"', src)
+    pairs = re.findall(r'"name":\s*"(ghost_tab_[^"]+)",\s*\n\s*"description":\s*"([^"]+)"', src)
     lines = ["| MCP-Tool | Zweck |", "|---|---|"]
-    for nm, ds in zip(names, descs):
+    for nm, ds in pairs:
         lines.append(f"| `{nm}` | {ds} |")
     return "\n".join(lines)
 

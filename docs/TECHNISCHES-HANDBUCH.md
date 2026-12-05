@@ -189,10 +189,14 @@ Protokollversion `2024-11-05`. Direkt einbindbar in Claude Desktop, Cursor, Anti
 | MCP-Tool | Zweck |
 |---|---|
 | `ghost_tab_search` | Search Ghost-Tabs and Bookmarks in the local SQLite-FTS5 vault (<15ms). Returns title, URL, domain, folder, excerpt, and notes. |
-| `ghost_tab_stats` | Full-text search query (title, domain, folder, or page content) |
-| `ghost_tab_list_sessions` | Return vault statistics: ghost tab count, bookmark count, saved sessions, top domains, and DB size. |
-| `ghost_tab_browse_folder` | List saved frozen browser window sessions (workspaces) with tab counts and timestamps. |
-| `ghost_tab_export_obsidian` | Browse bookmark folder hierarchy (subfolders and direct bookmarks) starting from an optional folder prefix. |
+| `ghost_tab_stats` | Return vault statistics: ghost tab count, bookmark count, saved sessions, top domains, and DB size. |
+| `ghost_tab_list_sessions` | List saved frozen browser window sessions (workspaces) with tab counts and timestamps. |
+| `ghost_tab_browse_folder` | Browse bookmark folder hierarchy (subfolders and direct bookmarks) starting from an optional folder prefix. |
+| `ghost_tab_export_obsidian` | Export recent frozen Ghost-Tabs as a structured Markdown digest into the configured Obsidian Vault. |
+| `ghost_tab_get_constellation` | Return all related tabs belonging to the same frozen window session, folder, or domain constellation. |
+| `ghost_tab_list_backups` | List local compressed vault backup archives (.db.gz and .json.gz) and the active backup folder path. |
+| `ghost_tab_create_backup` | Create a manual compressed local backup of the vault in sqlite_gz or json_gz format. |
+| `ghost_tab_export` | Export all items or a selected scope (ghost_tabs, sessions, bookmarks, folder) in md, json, html, csv, or txt. |
 <!-- AUTO:MCP_TOOLS:END -->
 
 ### 4.5 Chrome Native Messaging (`com.ghosttab.companion`)

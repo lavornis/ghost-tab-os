@@ -213,6 +213,28 @@ class TabOSHandler(BaseHTTPRequestHandler):
             self.wfile.write(raw)
             return
 
+        if path == "/.well-known/agent.json":
+            self._send_json(
+                {
+                    "name": "Ghost-Tab OS",
+                    "description": "100% local visual Zero-RAM tab & bookmark vault with FTS5 search, constellations, scheduled backups, and multi-format export/import.",
+                    "version": installer.current_version(),
+                    "url": f"http://127.0.0.1:{int(vault.load_config().get('port', 4884))}",
+                    "localOnly": True,
+                    "authentication": {"schemes": ["none-localhost"]},
+                    "capabilities": {"mcpStdio": True, "httpApi": True, "streaming": False},
+                    "skills": [
+                        {"id": "search", "name": "FTS5 Vault Search", "description": "Millisecond full-text search across Ghost-Tabs, sessions, and bookmarks."},
+                        {"id": "constellations", "name": "Window Constellations", "description": "Inspect and thaw related tab groups from frozen browser windows."},
+                        {"id": "bookmarks", "name": "Bookmark Tree", "description": "Browse bookmark folders and open folders as browser windows."},
+                        {"id": "backup", "name": "Vault Backups", "description": "List, create, download, and verify compressed local snapshots."},
+                        {"id": "export", "name": "Standard Export", "description": "Export all or filtered slices as Netscape HTML, JSON, Markdown, CSV, or TXT."},
+                        {"id": "import", "name": "Universal Auto-Detect Import", "description": "Import Netscape HTML, Chrome Bookmarks JSON, Session Buddy JSON, CSV, Markdown, or OneTab TXT."},
+                    ],
+                }
+            )
+            return
+
         if path.startswith("/thumbs/"):
             fname = Path(path).name
             if not fname.endswith((".jpg", ".webp", ".png")) or "/" in fname or ".." in fname:
@@ -236,15 +258,14 @@ class TabOSHandler(BaseHTTPRequestHandler):
         if path == "/api/favicon":
             dom = (qs.get("domain") or [""])[0]
             raw = thumbnails.get_cached_domain_favicon(dom)
-            if not raw:
-                self.send_error(404)
-                return
+            max_age = 604800 if raw else 300
+            body = raw if raw else _get_favicon_png()
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "image/png")
-            self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Cache-Control", "public, max-age=604800")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", f"public, max-age={max_age}")
             self.end_headers()
-            self.wfile.write(raw)
+            self.wfile.write(body)
             return
 
         if path == "/api/health":

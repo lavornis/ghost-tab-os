@@ -9,6 +9,7 @@
 ## Dokumentation
 - 📘 **[Anleitung für Dummies (macOS, Windows & Linux)](docs/ANLEITUNG-FUER-DUMMIES.md)** — Schritt-für-Schritt ohne Fachchinesisch
 - ⚙️ **[Technisches Handbuch für Experten](docs/TECHNISCHES-HANDBUCH.md)** — Architektur, APIs, SQLite-FTS5, Native Messaging, MCP & CI/CD
+- 🎨 **[Design-System (`DESIGN.md`)](DESIGN.md)** — 5C-Markenidentität, Farb-Tokens (Light/Dark), Layout-Invarianten & MV3-UI-Regeln
 
 ## Aktuelle Downloads
 <!-- AUTO:DOWNLOAD_LINKS:START -->

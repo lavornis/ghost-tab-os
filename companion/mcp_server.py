@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import backup_manager
 import obsidian_sync
 import vault
 
@@ -67,14 +68,56 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "ghost_tab_get_constellation",
+        "description": "Return all related tabs belonging to the same frozen window session, folder, or domain constellation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "item_id": {"type": "integer", "description": "Reference item ID to expand its constellation"},
+                "session_id": {"type": "string", "default": "", "description": "Workspace session ID"},
+                "folder": {"type": "string", "default": "", "description": "Folder name or path"},
+                "domain": {"type": "string", "default": "", "description": "Domain name filter"},
+                "limit": {"type": "integer", "default": 40, "minimum": 1, "maximum": 80},
+            },
+        },
+    },
+    {
+        "name": "ghost_tab_list_backups",
+        "description": "List local compressed vault backup archives (.db.gz and .json.gz) and the active backup folder path.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "ghost_tab_create_backup",
+        "description": "Create a manual compressed local backup of the vault in sqlite_gz or json_gz format.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "fmt": {"type": "string", "enum": ["sqlite_gz", "json_gz"], "default": "sqlite_gz"},
+            },
+        },
+    },
+    {
+        "name": "ghost_tab_export",
+        "description": "Export all items or a selected scope (ghost_tabs, sessions, bookmarks, folder) in md, json, html, csv, or txt.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "enum": ["all", "ghost_tabs", "sessions", "bookmarks", "folder"], "default": "ghost_tabs"},
+                "fmt": {"type": "string", "enum": ["md", "json", "html", "csv", "txt"], "default": "md"},
+                "folder": {"type": "string", "default": ""},
+                "max_chars": {"type": "integer", "default": 120000, "minimum": 1000, "maximum": 500000},
+            },
+        },
+    },
 ]
 
 
 def _get_version() -> str:
-    vf = HERE.parent / "VERSION"
-    if vf.exists():
-        return vf.read_text(encoding="utf-8").strip()
-    return "1.1.0"
+    for cand in (HERE / "VERSION", HERE.parent / "VERSION"):
+        if cand.exists():
+            return cand.read_text(encoding="utf-8").strip()
+    return "1.5.1"
 
 
 def _handle_tool(name: str, args: dict[str, Any]) -> Any:
@@ -114,6 +157,40 @@ def _handle_tool(name: str, args: dict[str, Any]) -> Any:
         )
     if name == "ghost_tab_export_obsidian":
         return obsidian_sync.sync_ghost_tabs_to_obsidian(days=int(args.get("days") or 14))
+    if name == "ghost_tab_get_constellation":
+        iid = args.get("item_id")
+        return vault.get_constellation(
+            item_id=int(iid) if iid is not None and str(iid).isdigit() else None,
+            session_id=str(args.get("session_id") or ""),
+            folder=str(args.get("folder") or ""),
+            domain=str(args.get("domain") or ""),
+            limit=min(80, max(1, int(args.get("limit") or 40))),
+        )
+    if name == "ghost_tab_list_backups":
+        cfg = vault.load_config()
+        return {
+            "dir": str(backup_manager.get_backup_dir(cfg)),
+            "backups": backup_manager.list_backups(cfg),
+        }
+    if name == "ghost_tab_create_backup":
+        fmt = str(args.get("fmt") or "sqlite_gz")
+        return backup_manager.create_backup(fmt=fmt, kind="manual")
+    if name == "ghost_tab_export":
+        res = backup_manager.export_vault(
+            scope=str(args.get("scope") or "ghost_tabs"),
+            fmt=str(args.get("fmt") or "md"),
+            folder=str(args.get("folder") or ""),
+        )
+        max_chars = min(500000, max(1000, int(args.get("max_chars") or 120000)))
+        text = res["data"]
+        truncated = len(text) > max_chars
+        return {
+            "filename": res["filename"],
+            "mime": res["mime"],
+            "count": res["count"],
+            "truncated": truncated,
+            "data": text[:max_chars] if truncated else text,
+        }
     raise ValueError(f"Unknown tool: {name}")
 
 
