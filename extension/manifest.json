@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Ghost-Tab OS — Visual Zero-RAM Tab Manager",
   "short_name": "Ghost-Tab OS",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Behalte 1.000+ Tabs mit Vorschaubildern, 2-Stufen-RAM-Schutz, Tab-Konstellationen & Side Panel — 100 % lokal, ohne Account.",
   "permissions": [
     "tabs",

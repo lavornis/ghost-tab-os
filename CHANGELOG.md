@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.4.1 (2026-12-05) — Bookmark Folder 1-Click Open, Hover Mini-Preview & URL Drag-and-Drop
+- **Ordner per 1 Klick als Browser-Fenster öffnen (`POST /api/open-folder`):** Neuer **`🪟`**-Button direkt auf jeder Ordner-Kachel, in der Ordner-Kopfzeile sowie im Hover-Popover — öffnet alle Links eines Ordners gemeinsam in einem neuen Browser-Fenster (inkl. Sicherheitsabfrage ab 16 Links und Schutzlimit bei Großordnern).
+- **Mouse-over Link-Liste mit Minibildchen (`GET /api/folder-preview`):** Nach kurzer Verzögerung (~320 ms) erscheint beim Überfahren eines Ordners eine scrollbare Link-Liste mit `64×36`-Minivorschaubildern/Favicons, Client-Cache und Direkt-Klick zum Öffnen.
+- **Direktes „Reinwerfen“ per Drag & Drop & Paste (`POST /api/bookmarks/add`):** URLs direkt aus der Browser-Adressleiste, Webseiten-Links oder bestehende Ghost-Tab-/Bookmark-Karten lassen sich per Drag & Drop auf jede Ordner-Kachel, Breadcrumbs oder das Drop-Banner werfen (zusätzlich `⌘V`-Paste und `➕`-Button); Titel und Vorschaubild werden automatisch im Hintergrund ergänzt.
+
 ## v1.4.0 (2026-12-04) — Visual Browser-Window Constellations, Auto-Pop Side Panel & Chrome Web Store CI
 - **Visuelle Browser-Fenster-Konstellationen (`GET /api/constellation`, `POST /api/thaw-constellation`):**
   - Hover-over- & Vollbild-Vorschau auf jedem geparkten Stapel und jeder Session zeigt alle Tabs (bis 40+) nebeneinander in einer realistischen Browser-Tab-Leiste (in originaler `tab_idx`-Reihenfolge) mit Live-16:9-Screenshot beim Überfahren und Umschalter **„🖥️ Browser-Fenster“ ↔ „🖼️ Alle Miniaturen“**.

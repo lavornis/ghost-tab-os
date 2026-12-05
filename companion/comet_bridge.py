@@ -765,6 +765,151 @@ def thaw_constellation(
     return {**res, "label": con.get("label", ""), "total_count": len(items)}
 
 
+def open_folder_in_comet(
+    folder: str,
+    *,
+    new_window: bool = True,
+    background: bool = False,
+    limit: int = 40,
+) -> dict[str, Any]:
+    """
+    Opens all links of a bookmark folder (direct links first, recursive fallback if parent folder)
+    into a single Comet window (safely capped at max 50 tabs per click).
+    """
+    clean = folder.strip("/")
+    if not clean:
+        return {"ok": False, "opened": 0, "error": "Ordnerpfad fehlt"}
+    cap = min(50, max(1, int(limit)))
+    conn = get_conn()
+    rows = conn.execute(
+        """
+        SELECT id, url, title FROM items
+        WHERE status != 'trashed' AND kind='bookmark' AND folder = ?
+        ORDER BY created_at DESC, id DESC
+        LIMIT ?
+        """,
+        (clean, cap),
+    ).fetchall()
+    if not rows:
+        rows = conn.execute(
+            """
+            SELECT id, url, title FROM items
+            WHERE status != 'trashed' AND kind='bookmark' AND folder LIKE ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """,
+            (f"{clean}/%", cap),
+        ).fetchall()
+    total = conn.execute(
+        "SELECT COUNT(*) FROM items WHERE status != 'trashed' AND kind='bookmark' AND (folder = ? OR folder LIKE ?)",
+        (clean, f"{clean}/%"),
+    ).fetchone()[0]
+    if not rows:
+        conn.close()
+        return {"ok": False, "opened": 0, "total": 0, "error": "Keine Links in diesem Ordner"}
+
+    opened = open_urls_in_comet([r["url"] for r in rows], new_window=new_window, background=background)
+    now = int(time.time())
+    with conn:
+        conn.executemany(
+            "UPDATE items SET last_opened_at=?, visit_count=visit_count+1 WHERE id=?",
+            [(now, r["id"]) for r in rows],
+        )
+    conn.close()
+    return {
+        "ok": True,
+        "folder": clean,
+        "name": clean.rsplit("/", 1)[-1],
+        "opened": opened,
+        "total": total,
+        "new_window": new_window,
+    }
+
+
+def add_bookmark_to_folder(
+    *,
+    url: str = "",
+    title: str = "",
+    folder: str = "",
+    item_id: int | None = None,
+) -> dict[str, Any]:
+    """
+    Drops a new URL (e.g. dragged from browser address bar or pasted) into a bookmark folder,
+    or moves an existing item_id into that folder, and queues background title + thumbnail enrichment.
+    """
+    clean_folder = folder.strip("/") or "Lesezeichenleiste"
+    conn = get_conn()
+
+    if item_id:
+        row = conn.execute("SELECT id, url, title, domain FROM items WHERE id = ?", (int(item_id),)).fetchone()
+        if not row:
+            conn.close()
+            return {"ok": False, "error": "Eintrag nicht gefunden"}
+        with conn:
+            conn.execute(
+                "UPDATE items SET folder=?, kind='bookmark', status='cold' WHERE id=?",
+                (clean_folder, int(item_id)),
+            )
+        conn.close()
+        return {
+            "ok": True,
+            "id": int(item_id),
+            "url": row["url"],
+            "title": row["title"],
+            "domain": row["domain"],
+            "folder": clean_folder,
+            "moved": True,
+        }
+
+    clean_u = (url or "").strip()
+    if not clean_u.startswith(("http://", "https://")):
+        conn.close()
+        return {"ok": False, "error": "Nur http:// und https:// URLs sind erlaubt"}
+
+    # Quick lightweight title fallback; background enricher fetches full excerpt & screenshot
+    dom = extract_domain(clean_u)
+    clean_t = (title or "").strip()
+    if not clean_t or clean_t == clean_u:
+        # Try fast 1.5s HTML <title> extraction so dropped address-bar URLs get a real name immediately
+        try:
+            req = urllib.request.Request(clean_u, headers={"User-Agent": "Mozilla/5.0 Ghost-Tab-OS"})
+            with urllib.request.urlopen(req, timeout=1.5) as resp:
+                head = resp.read(32768).decode("utf-8", errors="ignore")
+            tm = re.search(r"<title[^>]*>(.*?)</title>", head, re.I | re.S)
+            if tm:
+                extracted = html.unescape(re.sub(r"\s+", " ", tm.group(1))).strip()
+                if extracted:
+                    clean_t = extracted[:240]
+        except Exception:
+            pass
+
+    now = int(time.time())
+    with conn:
+        saved_id = upsert_item(
+            conn,
+            url=clean_u,
+            title=clean_t or dom or clean_u[:80],
+            kind="bookmark",
+            folder=clean_folder,
+            force_folder=True,
+            created_at=now,
+            frozen_at=0,
+            status="cold",
+        )
+    conn.close()
+    if saved_id:
+        queue_enrichment([(saved_id, clean_u)])
+    return {
+        "ok": bool(saved_id),
+        "id": saved_id,
+        "url": clean_u,
+        "title": clean_t or dom or clean_u[:80],
+        "domain": dom,
+        "folder": clean_folder,
+        "moved": False,
+    }
+
+
 def context_swap_session(session_id: str, freeze_current_window: bool = True) -> dict[str, Any]:
     """
     True zero-RAM Context-Swap:

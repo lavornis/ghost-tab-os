@@ -288,6 +288,13 @@ class TabOSHandler(BaseHTTPRequestHandler):
             self._send_json(res)
             return
 
+        if path == "/api/folder-preview":
+            folder = (qs.get("folder") or [""])[0]
+            limit = min(60, max(1, int((qs.get("limit") or ["30"])[0])))
+            res = vault.get_folder_preview(folder, limit=limit)
+            self._send_json(res)
+            return
+
         if path == "/api/recent-batches":
             limit = min(30, max(1, int((qs.get("limit") or ["12"])[0])))
             self._send_json({"batches": vault.get_recent_batches(limit=limit)})
@@ -386,6 +393,28 @@ class TabOSHandler(BaseHTTPRequestHandler):
                     new_window=bool(body.get("new_window", True)),
                     background=bool(body.get("background", False)),
                     pop_from_ghost=bool(body.get("pop_from_ghost", True)),
+                )
+                self._send_json(res)
+                return
+
+            if path == "/api/open-folder":
+                res = cb.open_folder_in_comet(
+                    str(body.get("folder") or ""),
+                    new_window=bool(body.get("new_window", True)),
+                    background=bool(body.get("background", False)),
+                    limit=int(body.get("limit", 40)),
+                )
+                self._send_json(res)
+                return
+
+            if path == "/api/bookmarks/add":
+                iid_val = body.get("item_id")
+                iid = int(iid_val) if iid_val is not None and str(iid_val).isdigit() else None
+                res = cb.add_bookmark_to_folder(
+                    url=str(body.get("url") or ""),
+                    title=str(body.get("title") or ""),
+                    folder=str(body.get("folder") or ""),
+                    item_id=iid,
                 )
                 self._send_json(res)
                 return

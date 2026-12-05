@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.4.0` · **Stand:** 04.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.4.1` · **Stand:** 05.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -105,6 +105,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `GET` | `/api/clusters` | Domain-Cluster mit Vorschau-Items |
 | `GET` | `/api/constellation` | API-Endpunkt |
 | `GET` | `/api/favicon` | Gecachtes 32×32 PNG-Favicon (`domain`) |
+| `GET` | `/api/folder-preview` | API-Endpunkt |
 | `GET` | `/api/folders` | Hierarchischer Bookmark-Ordnerbaum (`prefix`, `limit`) |
 | `GET` | `/api/health` | Health-Check & Companion-Version |
 | `GET` | `/api/live` | Aktuelle Live-Tabs & Browser-Telemetrie |
@@ -112,6 +113,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `GET` | `/api/recent-batches` | API-Endpunkt |
 | `GET` | `/api/search` | SQLite-FTS5 Volltextsuche (`q`, `kind`, `domain`, `folder`, `tag`, `limit`) |
 | `POST` | `/api/backfill-thumbs` | Lädt fehlende 16:9-Vorschaubilder im Hintergrund nach |
+| `POST` | `/api/bookmarks/add` | API-Endpunkt |
 | `POST` | `/api/bridge/obsidian-sync` | Schreibt Markdown-Tab-Digest direkt in den Obsidian-Vault |
 | `POST` | `/api/bridge/sync-tab` | Nimmt eingefrorene Tabs inkl. WebP-Screenshot aus der Extension entgegen |
 | `POST` | `/api/bridge/update` | Startet Self-Update über GitHub Releases / Git |
@@ -124,6 +126,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `POST` | `/api/freeze-tab` | Friert einen einzelnen Tab ein |
 | `POST` | `/api/freeze-window` | Friert ein bestimmtes Fenster als Workspace-Session ein |
 | `POST` | `/api/item-action` | Pin / Archive / Trash auf einem Item |
+| `POST` | `/api/open-folder` | API-Endpunkt |
 | `POST` | `/api/open-url` | Öffnet eine beliebige URL im Browser |
 | `POST` | `/api/reaper/tick` | API-Endpunkt |
 | `POST` | `/api/slim-bookmarks` | Smart-Hybrid-Slimmer für Chromium-Bookmarks |

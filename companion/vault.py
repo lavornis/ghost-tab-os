@@ -278,6 +278,7 @@ def upsert_item(
     title: str = "",
     kind: str = "ghost_tab",
     folder: str = "",
+    force_folder: bool = False,
     session_id: str = "",
     window_idx: int = 0,
     tab_idx: int = 0,
@@ -302,9 +303,9 @@ def upsert_item(
     if row:
         item_id = row["id"]
         # Upgrade bookmark -> ghost_tab when actively frozen, keeping fresh constellation folder for ghost_tab
-        new_kind = "ghost_tab" if (kind == "ghost_tab" or row["kind"] == "ghost_tab") else kind
+        new_kind = "ghost_tab" if (kind == "ghost_tab" or (row["kind"] == "ghost_tab" and not force_folder)) else kind
         new_title = clean_title or row["title"]
-        new_folder = (folder or row["folder"]) if kind == "ghost_tab" else (row["folder"] or folder)
+        new_folder = (folder or row["folder"]) if (kind == "ghost_tab" or force_folder) else (row["folder"] or folder)
         new_excerpt = excerpt if len(excerpt) > len(row["excerpt"] or "") else (row["excerpt"] or "")
         tag_set = set((row["tags"] or "").split()) | set(merged_tags.split())
         conn.execute(
@@ -664,6 +665,59 @@ def list_folder_view(prefix: str = "", limit: int = 120, offset: int = 0) -> dic
         "direct_count": direct_count,
         "total_recursive": total_recursive,
         "items": [dict(r) for r in direct_rows],
+        "elapsed_ms": elapsed_ms,
+    }
+
+
+def get_folder_preview(folder: str, limit: int = 30) -> dict[str, Any]:
+    """
+    Fast hover-preview for any bookmark folder: returns up to `limit` direct links
+    (falling back to recursive links if the folder only contains subfolders) with
+    thumbnail & domain metadata so users can inspect links on mouse-over.
+    """
+    t0 = time.perf_counter()
+    clean = folder.strip("/")
+    conn = get_conn()
+    direct_cnt = conn.execute(
+        "SELECT COUNT(*) FROM items WHERE status != 'trashed' AND kind='bookmark' AND folder = ?",
+        (clean,),
+    ).fetchone()[0]
+    rec_cnt = conn.execute(
+        "SELECT COUNT(*) FROM items WHERE status != 'trashed' AND kind='bookmark' AND (folder = ? OR folder LIKE ?)",
+        (clean, f"{clean}/%"),
+    ).fetchone()[0] if clean else direct_cnt
+
+    if direct_cnt > 0:
+        rows = conn.execute(
+            """
+            SELECT id, title, url, domain, thumb, excerpt, folder, created_at
+            FROM items
+            WHERE status != 'trashed' AND kind='bookmark' AND folder = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """,
+            (clean, int(limit)),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT id, title, url, domain, thumb, excerpt, folder, created_at
+            FROM items
+            WHERE status != 'trashed' AND kind='bookmark' AND folder LIKE ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """,
+            (f"{clean}/%", int(limit)),
+        ).fetchall()
+    conn.close()
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    return {
+        "ok": True,
+        "folder": clean,
+        "name": clean.rsplit("/", 1)[-1] if clean else "Alle Bookmarks",
+        "direct_count": direct_cnt,
+        "total_count": rec_cnt,
+        "items": [dict(r) for r in rows],
         "elapsed_ms": elapsed_ms,
     }
 
