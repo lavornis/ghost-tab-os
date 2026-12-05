@@ -80,6 +80,9 @@ body {
   background: linear-gradient(135deg, #2563eb, #059669);
   color: #fff; display: flex; align-items: center; justify-content: center; font-size: 13px;
 }
+.brand-ico-img {
+  width: 26px; height: 26px; border-radius: 7px; display: block; object-fit: contain;
+}
 .search-wrap { position: relative; flex: 1; max-width: 640px; }
 .search-wrap input {
   width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 10px;

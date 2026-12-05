@@ -199,6 +199,20 @@ class TabOSHandler(BaseHTTPRequestHandler):
             self.wfile.write(png)
             return
 
+        if path == "/logo.png":
+            lpath = Path(__file__).resolve().parent / "logo.png"
+            if not lpath.exists():
+                self.send_error(404)
+                return
+            raw = lpath.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
         if path.startswith("/thumbs/"):
             fname = Path(path).name
             if not fname.endswith((".jpg", ".webp", ".png")) or "/" in fname or ".." in fname:

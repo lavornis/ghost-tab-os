@@ -65,14 +65,22 @@ _INSECURE_SSL.verify_mode = ssl.CERT_NONE
 
 
 def make_vault_icon_pngs() -> tuple[bytes, bytes]:
-    """Generates crisp glowing emerald/indigo 32x32 and 16x16 PNG icons for Ghost-Tab OS."""
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    # Dark rounded square background
-    draw.rounded_rectangle([2, 2, 61, 61], radius=14, fill=(17, 24, 39, 255), outline=(96, 165, 250, 255), width=3)
-    # Stylized lightning / ghost bolt in emerald-cyan
-    bolt = [(36, 10), (18, 35), (31, 35), (27, 54), (47, 28), (34, 28)]
-    draw.polygon(bolt, fill=(110, 231, 183, 255))
+    """Generates crisp 32x32 and 16x16 PNG favicons from companion/logo.png (with geometric fallback)."""
+    logo_path = Path(__file__).resolve().parent / "logo.png"
+    if logo_path.exists():
+        try:
+            img = Image.open(logo_path).convert("RGBA")
+        except Exception:
+            img = None
+    else:
+        img = None
+
+    if img is None:
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle([2, 2, 61, 61], radius=14, fill=(17, 24, 39, 255), outline=(96, 165, 250, 255), width=3)
+        bolt = [(36, 10), (18, 35), (31, 35), (27, 54), (47, 28), (34, 28)]
+        draw.polygon(bolt, fill=(110, 231, 183, 255))
 
     b32, b16 = io.BytesIO(), io.BytesIO()
     img.resize((32, 32), Image.LANCZOS).save(b32, format="PNG", optimize=True)

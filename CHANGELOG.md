@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.5.1 (2026-12-05) — New Balloon Brand Identity (5C)
+- **Neues Produkt- & Store-Logo (`5C` — Abendgold, Amethyst & Seiden-Koralle):**
+  - Ersetzt das bisherige Blitz-Symbol durch das farbige Ballon-Logo als Symbol für schwereloses Abheben ohne Tab-Ballast: aktualisierte Extension-Icons (`16/32/48/128 px`), offizielles Chrome-Web-Store-Händlersymbol ([`docs/store-assets/store-icon-128x128.png`](docs/store-assets/store-icon-128x128.png)) sowie aufgefrischte 440×280-Werbekachel ([`docs/store-assets/store-promo-440x280.png`](docs/store-assets/store-promo-440x280.png)).
+  - Direkt eingebunden im Side-Panel-/Board-Header (`extension/board.html`), Popup (`extension/popup.html`), Companion-Web-UI-Header + Favicon (`companion/logo.png`, `GET /logo.png`, `GET /favicon.png`) und `README.md`.
+
 ## v1.5.0 (2026-12-05) — Full DE/EN i18n & Backup, Export & Universal Import Center
 - **Vollständige Mehrsprachigkeit (Deutsch & Englisch):**
   - Chrome-Extension (`extension/_locales/{en,de}/messages.json`, `extension/i18n.js`): Chrome-Web-Store-kompatible `_locales/`-Dateien mit `default_locale: "en"`, automatischer Browserspracherkennung sowie direktem **`DE`/`EN`-Umschalter** im Side Panel, Vollbild-Board und Popup.

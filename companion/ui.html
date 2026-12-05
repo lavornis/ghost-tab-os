@@ -99,6 +99,9 @@
       display: flex; align-items: center; justify-content: center;
       color: #fff; font-size: 14px; box-shadow: 0 2px 6px rgba(37, 99, 235, 0.28);
     }
+    .brand-icon-img {
+      width: 28px; height: 28px; border-radius: 7px; display: block; object-fit: contain;
+    }
     .search-wrap {
       position: relative;
       flex: 1;
@@ -933,7 +936,7 @@
 <body>
   <header class="topbar">
     <div class="brand" onclick="switchTab('ghost')">
-      <span class="brand-icon">⚡</span>
+      <img class="brand-icon-img" src="/logo.png" alt="Ghost-Tab OS" />
       <span>Ghost-Tab OS</span>
     </div>
 
