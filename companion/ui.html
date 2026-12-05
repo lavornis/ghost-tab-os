@@ -1616,15 +1616,17 @@
               <div class="folder-card"
                    data-folder-path="${esc(sf.path)}"
                    onclick="openFolder(${sp})"
-                   onmouseenter="scheduleFolderHover(${sp}, ${sf.count}, this)"
-                   onmouseleave="scheduleHideFolderHover()"
                    ondragover="onFolderDragOver(event, this)"
                    ondragleave="onFolderDragLeave(this)"
                    ondrop="onFolderDrop(event, ${sp}, this)">
-                <span class="fname" title="${esc(sf.name)} — Maus kurz drauflassen für Link-Vorschau, URL hier reinziehen zum Speichern">📁 ${esc(sf.name)}</span>
+                <span class="fname" title="${esc(sf.name)} — Klick öffnet Ordner, URL hier reinziehen zum Speichern">📁 ${esc(sf.name)}</span>
                 <span class="fright" onclick="event.stopPropagation()">
                   <span class="fcnt">${sf.count.toLocaleString('de-DE')}</span>
-                  <button class="fopen-btn" onclick="openFolderInWindow(${sp}, ${sf.count})" title="Alle Links aus „${esc(sf.name)}“ in ein Comet-Fenster öffnen">🪟</button>
+                  <button class="fopen-btn"
+                          onmouseenter="scheduleFolderHover(${sp}, ${sf.count}, this)"
+                          onmouseleave="scheduleHideFolderHover()"
+                          onclick="hideFolderHoverNow(); openFolderInWindow(${sp}, ${sf.count})"
+                          title="Maus drauflassen: Link-Vorschau · Klick: Alle Links aus „${esc(sf.name)}“ in ein Comet-Fenster öffnen">🪟</button>
                 </span>
               </div>
             `;
@@ -1686,7 +1688,7 @@
       clearTimeout(folderHoverHideTimer);
       clearTimeout(folderHoverShowTimer);
       const rect = el.getBoundingClientRect();
-      folderHoverShowTimer = setTimeout(() => showFolderHover(folderPath, totalHint, rect), 320);
+      folderHoverShowTimer = setTimeout(() => showFolderHover(folderPath, totalHint, rect), 220);
     }
     async function showFolderHover(folderPath, totalHint, rect) {
       const pop = document.getElementById('folderHoverPop');

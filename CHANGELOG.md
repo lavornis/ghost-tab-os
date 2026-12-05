@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.4.2 (2026-12-05) — Precision Folder Hover Trigger
+- **Ruhigere Ordner-Ansicht (`companion/ui.html`):** Das Ordner-Vorschau-Popover öffnet sich jetzt gezielt erst beim Überfahren des kleinen **`🪟`**-Symbols rechts an der Ordner-Kachel (~220 ms) statt auf der gesamten Kachelfläche; Drag & Drop funktioniert weiterhin auf dem ganzen Ordner.
+
 ## v1.4.1 (2026-12-05) — Bookmark Folder 1-Click Open, Hover Mini-Preview & URL Drag-and-Drop
 - **Ordner per 1 Klick als Browser-Fenster öffnen (`POST /api/open-folder`):** Neuer **`🪟`**-Button direkt auf jeder Ordner-Kachel, in der Ordner-Kopfzeile sowie im Hover-Popover — öffnet alle Links eines Ordners gemeinsam in einem neuen Browser-Fenster (inkl. Sicherheitsabfrage ab 16 Links und Schutzlimit bei Großordnern).
 - **Mouse-over Link-Liste mit Minibildchen (`GET /api/folder-preview`):** Nach kurzer Verzögerung (~320 ms) erscheint beim Überfahren eines Ordners eine scrollbare Link-Liste mit `64×36`-Minivorschaubildern/Favicons, Client-Cache und Direkt-Klick zum Öffnen.
