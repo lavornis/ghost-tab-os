@@ -115,4 +115,62 @@ document.getElementById('btnDedup').addEventListener('click', async () => {
   refreshStats();
 });
 
-initPopupLang().then(refreshStats);
+let folderTimer = null;
+let lastPopupFolders = [];
+
+async function saveActiveTabToFolder(folderPath) {
+  const clean = String(folderPath || '').trim() || 'Inbox';
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab || !tab.url || (!tab.url.startsWith('http://') && !tab.url.startsWith('https://'))) {
+    showMsg(t('popupSpecialTab', {}, curLang));
+    return;
+  }
+  const r = await chrome.runtime.sendMessage({
+    type: 'SAVE_BOOKMARK_TO_FOLDER',
+    url: tab.url,
+    title: tab.title || '',
+    folder: clean,
+  });
+  showMsg(r?.ok ? t('popupSavedTo', { folder: r.folder || clean }, curLang) : `❌ ${r?.error || 'Error'}`);
+}
+
+async function loadPopupFolders(q = '') {
+  const box = document.getElementById('folderChips');
+  if (!box) return;
+  const resp = await chrome.runtime.sendMessage({ type: 'SEARCH_FOLDERS', q, limit: 12 }).catch(() => null);
+  const found = Array.isArray(resp?.folders) ? resp.folders : [];
+  lastPopupFolders = found;
+  box.innerHTML = '';
+  const qTrim = String(q || '').trim();
+  const list = found.slice(0, 8).map((f) => ({ label: `📁 ${f.name}`, path: f.path, title: f.path }));
+  if (qTrim && !list.some((x) => x.path.toLowerCase() === qTrim.toLowerCase())) {
+    list.push({ label: `＋ ${qTrim}`, path: qTrim, title: qTrim });
+  }
+  for (const item of list) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'f-chip';
+    btn.textContent = item.label;
+    btn.title = item.title;
+    btn.addEventListener('click', () => saveActiveTabToFolder(item.path));
+    box.appendChild(btn);
+  }
+}
+
+document.getElementById('folderQ')?.addEventListener('input', (e) => {
+  clearTimeout(folderTimer);
+  folderTimer = setTimeout(() => loadPopupFolders(e.target.value), 80);
+});
+
+document.getElementById('folderQ')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const chosen = lastPopupFolders[0]?.path || e.target.value.trim();
+    if (chosen) saveActiveTabToFolder(chosen);
+  }
+});
+
+initPopupLang().then(() => {
+  refreshStats();
+  loadPopupFolders('');
+});

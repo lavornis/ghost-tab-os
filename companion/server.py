@@ -356,6 +356,13 @@ class TabOSHandler(BaseHTTPRequestHandler):
             self._send_json(res)
             return
 
+        if path == "/api/folders/search":
+            q = (qs.get("q") or [""])[0]
+            limit = min(100, max(1, int((qs.get("limit") or ["40"])[0])))
+            res = vault.search_folders(q, limit=limit)
+            self._send_json(res)
+            return
+
         if path == "/api/folder-preview":
             folder = (qs.get("folder") or [""])[0]
             limit = min(60, max(1, int((qs.get("limit") or ["30"])[0])))

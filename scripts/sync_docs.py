@@ -85,6 +85,7 @@ def extract_http_endpoints() -> str:
         "/api/live": "Aktuelle Live-Tabs & Browser-Telemetrie",
         "/api/search": "SQLite-FTS5 Volltextsuche (`q`, `kind`, `domain`, `folder`, `tag`, `limit`)",
         "/api/folders": "Hierarchischer Bookmark-Ordnerbaum (`prefix`, `limit`)",
+        "/api/folders/search": "Schnellsuche über alle Vault-Ordner & Unterordner nach Relevanz (`q`, `limit`)",
         "/api/clusters": "Domain-Cluster mit Vorschau-Items",
         "/api/favicon": "Gecachtes 32×32 PNG-Favicon (`domain`)",
         "/api/bridge/status": "Status & Version für die Chrome-Extension-Bridge",

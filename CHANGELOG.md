@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.6.0 (2026-12-06) — Effortless Link-to-Folder Filing (Context Picker, Side Panel Drop & Magic Bar Folders)
+- **A — Rechtsklick auf jeden Link/Tab → Quick-Folder-Picker (`extension/quick_save.js`, `contextMenus`):**
+  - Neuer Kontextmenü-Eintrag **`🎈 In Ghost-Tab Vault-Ordner speichern…`** öffnet direkt über jeder Webseite ein isoliertes Shadow-DOM-Schnellfeld mit Relevanz-Ordnersuche (`GET /api/folders/search`), zuletzt genutzten Zielordner-Chips, Pfeiltasten-Navigation (`↑↓`, `Enter`) und Sofort-Erstellung neuer Unterordner.
+- **B — Side-Panel-Ordneransicht & Popup-Quick-Save (`extension/board.html`, `extension/board.js`, `extension/popup.html`, `extension/popup.js`):**
+  - Neuer **`🔖 Ordner`**-Tab im Side Panel und Board: Suche durch alle Vault-Ordner inkl. Unterordner, echtes Drag & Drop von beliebigen Web-Links/URLs direkt auf Zielordner sowie 1-Klick-Speichern des aktiven Tabs.
+  - Direkt-Ordner-Auswahl auch im Ballon-Popup zum sofortigen Ablegen des aktuellen Tabs.
+- **C — Magische Zero-RAM Drop-Ordner in der Lesezeichenleiste (`extension/background.js`, `chrome.bookmarks`):**
+  - Neuer Befehl **„📥 Magic Drop-Ordner in Lesezeichenleiste anlegen“** erzeugt einen leeren Ordner `📥 GTO-Drop` inkl. Unterordnern für die größten Vault-Sammlungen (sowie Unterstützung für beliebige Ordner mit Prefix `📥 `). Jeder dort hineingezogene Link wird automatisch in den passenden Vault-Ordner (inkl. Titel & Vorschau) verschoben und sofort wieder aus Chrome entfernt (`0 KB RAM`).
+- **Companion (`companion/vault.py`, `companion/server.py`):** Neuer Hochgeschwindigkeits-Endpunkt `GET /api/folders/search` für relevanzsortierte Suche über beliebig tief verschachtelte Ordnerpfade.
+
 ## v1.5.2 (2026-12-05) — DESIGN.md, MCP v1.5, Local A2A Card & UI Polish
 - **Design-System ([DESIGN.md](DESIGN.md)):** Verbindliche Dokumentation für die `5C`-Markenidentität, Light/Dark-CSS-Tokens, Typografie, Layout-Invarianten und MV3-CSP-/Offline-Regeln.
 - **MCP-Server v1.5 (`companion/mcp_server.py`):** 4 neue lokale KI-Agenten-Tools (`ghost_tab_get_constellation`, `ghost_tab_list_backups`, `ghost_tab_create_backup`, `ghost_tab_export` mit `max_chars`-Limit) inkl. Doku-Sync-Fix (`scripts/sync_docs.py`).

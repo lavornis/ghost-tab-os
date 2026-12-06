@@ -3,7 +3,7 @@
   "default_locale": "en",
   "name": "__MSG_extName__",
   "short_name": "Ghost-Tab OS",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "description": "__MSG_extDescription__",
   "permissions": [
     "tabs",
@@ -12,7 +12,9 @@
     "alarms",
     "sidePanel",
     "scripting",
-    "unlimitedStorage"
+    "unlimitedStorage",
+    "contextMenus",
+    "bookmarks"
   ],
   "host_permissions": [
     "<all_urls>"

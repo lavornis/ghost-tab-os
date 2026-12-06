@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.5.2` · **Stand:** 05.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.6.0` · **Stand:** 06.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -110,6 +110,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `GET` | `/api/favicon` | Gecachtes 32×32 PNG-Favicon (`domain`) |
 | `GET` | `/api/folder-preview` | Schnell-Vorschau der Links eines Bookmark-Ordners |
 | `GET` | `/api/folders` | Hierarchischer Bookmark-Ordnerbaum (`prefix`, `limit`) |
+| `GET` | `/api/folders/search` | Schnellsuche über alle Vault-Ordner & Unterordner nach Relevanz (`q`, `limit`) |
 | `GET` | `/api/health` | Health-Check & Companion-Version |
 | `GET` | `/api/live` | Aktuelle Live-Tabs & Browser-Telemetrie |
 | `GET` | `/api/overview` | Vault-Statistiken, Comet-Telemetrie & Konfiguration |

@@ -493,6 +493,243 @@ async function runCrashSnapshotTick() {
 
 // --- Automatic Unpacked Extension Reload via Local Companion ---
 
+const DROP_ROOT_NAME = '📥 GTO-Drop';
+const DROP_PREFIX = '📥 ';
+
+async function getCompanionBase() {
+  const settings = await getSettings();
+  if (!settings.companionEnabled || !settings.companionUrl) return '';
+  return settings.companionUrl.replace(/\/$/, '');
+}
+
+async function getRecentFolders() {
+  const res = await chrome.storage.local.get('recentBookmarkFolders');
+  return Array.isArray(res.recentBookmarkFolders) ? res.recentBookmarkFolders : [];
+}
+
+async function pushRecentFolder(folder) {
+  const clean = String(folder || '').trim();
+  if (!clean) return;
+  const cur = await getRecentFolders();
+  const next = [clean, ...cur.filter((f) => f !== clean)].slice(0, 8);
+  await chrome.storage.local.set({ recentBookmarkFolders: next });
+}
+
+async function searchCompanionFolders(q = '', limit = 30) {
+  const base = await getCompanionBase();
+  if (!base) return { ok: false, offline: true, folders: [] };
+  try {
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), 2500);
+    const resp = await fetch(`${base}/api/folders/search?q=${encodeURIComponent(q)}&limit=${limit}`, { signal: ctrl.signal });
+    if (!resp.ok) return { ok: false, folders: [] };
+    return await resp.json();
+  } catch {
+    return { ok: false, offline: true, folders: [] };
+  }
+}
+
+async function listCompanionFolders(prefix = '', limit = 60) {
+  const base = await getCompanionBase();
+  if (!base) return { ok: false, offline: true, subfolders: [], breadcrumbs: [] };
+  try {
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), 2500);
+    const resp = await fetch(`${base}/api/folders?prefix=${encodeURIComponent(prefix)}&limit=${limit}`, { signal: ctrl.signal });
+    if (!resp.ok) return { ok: false, subfolders: [], breadcrumbs: [] };
+    return await resp.json();
+  } catch {
+    return { ok: false, offline: true, subfolders: [], breadcrumbs: [] };
+  }
+}
+
+async function flashSuccessBadge() {
+  try {
+    await chrome.action.setBadgeText({ text: '✓' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#059669' });
+    setTimeout(() => updateBadge(), 2500);
+  } catch {}
+}
+
+async function saveBookmarkToVault(url, title = '', folder = '') {
+  const cleanUrl = String(url || '').trim();
+  if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
+    return { ok: false, error: 'Only http:// and https:// URLs are supported' };
+  }
+  const targetFolder = String(folder || '').trim() || 'Inbox';
+  const base = await getCompanionBase();
+  if (base) {
+    try {
+      const resp = await fetch(`${base}/api/bookmarks/add`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: cleanUrl, title: String(title || '').trim(), folder: targetFolder }),
+      });
+      const data = await resp.json();
+      if (data && data.ok) {
+        await pushRecentFolder(targetFolder);
+        await flashSuccessBadge();
+        return { ...data, folder: targetFolder };
+      }
+    } catch {}
+  }
+
+  // Fallback offline save to local IndexedDB Ghost-Tab vault
+  const settings = await getSettings();
+  await putGhostTab({
+    id: makeId('gt'),
+    url: cleanUrl,
+    title: String(title || cleanUrl).trim(),
+    domain: extractDomain(cleanUrl),
+    favIconUrl: '',
+    screenshot: '',
+    excerpt: '',
+    notes: '',
+    tags: [],
+    groupTitle: '',
+    groupColor: '',
+    workspaceId: '',
+    workspaceName: targetFolder,
+    scrollY: 0,
+    pinned: false,
+    createdAt: Date.now(),
+    frozenAt: Date.now(),
+    lastOpenedAt: 0,
+    status: 'warm',
+  });
+  await pushRecentFolder(targetFolder);
+  await flashSuccessBadge();
+  return { ok: true, offline: true, folder: targetFolder, title: title || cleanUrl };
+}
+
+function setupContextMenus() {
+  try {
+    if (!chrome.contextMenus) return;
+    const isDe = (chrome.i18n?.getUILanguage?.() || 'en').toLowerCase().startsWith('de');
+    chrome.contextMenus.removeAll(() => {
+      chrome.contextMenus.create({
+        id: 'gto-save-link',
+        title: isDe ? '🎈 In Ghost-Tab Vault-Ordner speichern…' : '🎈 Save link to Ghost-Tab Vault folder…',
+        contexts: ['link'],
+      });
+      chrome.contextMenus.create({
+        id: 'gto-save-page',
+        title: isDe ? '🎈 Seite in Ghost-Tab Vault-Ordner speichern…' : '🎈 Save page to Ghost-Tab Vault folder…',
+        contexts: ['page'],
+      });
+    });
+  } catch {}
+}
+
+chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId !== 'gto-save-link' && info.menuItemId !== 'gto-save-page') return;
+  const targetUrl = info.linkUrl || info.pageUrl || tab?.url || '';
+  if (!tab?.id || (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://'))) return;
+  const initTitle = info.selectionText || (info.linkUrl ? '' : (tab?.title || ''));
+  const settings = await getSettings();
+  const lang = settings.lang || ((chrome.i18n?.getUILanguage?.() || 'en').toLowerCase().startsWith('de') ? 'de' : 'en');
+  try {
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['quick_save.js'] });
+    await chrome.tabs.sendMessage(tab.id, {
+      type: 'SHOW_QUICK_SAVE',
+      url: targetUrl,
+      title: initTitle,
+      lang,
+    });
+  } catch {
+    // Fallback on restricted chrome:// or store pages where scripting is disallowed
+    const recents = await getRecentFolders();
+    await saveBookmarkToVault(targetUrl, initTitle, recents[0] || 'Inbox');
+  }
+});
+
+// Magic Zero-RAM Bookmarks-Bar Drop Folders (Solution C)
+async function resolveDropTarget(node) {
+  const ancestors = [];
+  let curId = node.parentId;
+  let hops = 0;
+  while (curId && hops < 10) {
+    hops += 1;
+    const nodes = await chrome.bookmarks.get(curId).catch(() => []);
+    const p = nodes && nodes[0];
+    if (!p || !p.parentId) break; // stop before root ('0')
+    if (p.parentId !== '0') ancestors.unshift(p.title);
+    if (p.title === DROP_ROOT_NAME) {
+      const subParts = ancestors.slice(1);
+      if (!subParts.length) {
+        const recents = await getRecentFolders();
+        return recents[0] || 'Inbox';
+      }
+      const query = subParts.join('/').replace(new RegExp(`^${DROP_PREFIX}`), '');
+      const hit = await searchCompanionFolders(query, 8);
+      const exact = (hit.folders || []).find((f) => f.path.toLowerCase() === query.toLowerCase() || f.name.toLowerCase() === query.toLowerCase());
+      return exact ? exact.path : (hit.folders?.[0]?.path || query);
+    }
+    curId = p.parentId;
+  }
+
+  // Standalone bookmarks-bar drop folder starting with "📥 " (except DROP_ROOT_NAME handled above)
+  if (node.parentId) {
+    const imm = await chrome.bookmarks.get(node.parentId).catch(() => []);
+    const parentTitle = imm?.[0]?.title || '';
+    if (parentTitle.startsWith(DROP_PREFIX)) {
+      const stripped = parentTitle.slice(DROP_PREFIX.length).trim();
+      if (!stripped) return 'Inbox';
+      const hit = await searchCompanionFolders(stripped, 8);
+      const exact = (hit.folders || []).find((f) => f.name.toLowerCase() === stripped.toLowerCase() || f.path.toLowerCase() === stripped.toLowerCase());
+      return exact ? exact.path : (hit.folders?.[0]?.path || stripped);
+    }
+  }
+  return null;
+}
+
+chrome.bookmarks?.onCreated.addListener(async (_id, node) => {
+  try {
+    if (!node || !node.url) return;
+    if (!node.url.startsWith('http://') && !node.url.startsWith('https://')) return;
+    const targetFolder = await resolveDropTarget(node);
+    if (!targetFolder) return;
+    const res = await saveBookmarkToVault(node.url, node.title || '', targetFolder);
+    if (res && res.ok) {
+      await chrome.bookmarks.remove(node.id).catch(() => {});
+    }
+  } catch {}
+});
+
+async function setupMagicDropFolders() {
+  if (!chrome.bookmarks) return { ok: false, error: 'Bookmarks API unavailable' };
+  const tree = await chrome.bookmarks.getTree();
+  const rootChildren = tree?.[0]?.children || [];
+  const barNode = rootChildren.find((c) => c.id === '1') || rootChildren[0];
+  if (!barNode) return { ok: false, error: 'Bookmarks bar not found' };
+
+  const barItems = await chrome.bookmarks.getChildren(barNode.id);
+  let dropRoot = barItems.find((b) => !b.url && b.title === DROP_ROOT_NAME);
+  if (!dropRoot) {
+    dropRoot = await chrome.bookmarks.create({ parentId: barNode.id, title: DROP_ROOT_NAME });
+  }
+
+  const existingSubs = new Set((await chrome.bookmarks.getChildren(dropRoot.id)).map((c) => c.title));
+  const topRes = await searchCompanionFolders('', 25);
+  const candidates = [];
+  for (const f of topRes.folders || []) {
+    // Prefer second-level collections under Bookmarks Bar / Lesezeichenleiste or top roots
+    const depth = f.path.split('/').length;
+    if (depth <= 2 && !candidates.includes(f.name)) candidates.push(f.name);
+    if (candidates.length >= 15) break;
+  }
+
+  let created = 0;
+  for (const cname of candidates) {
+    if (!existingSubs.has(cname)) {
+      await chrome.bookmarks.create({ parentId: dropRoot.id, title: cname });
+      existingSubs.add(cname);
+      created += 1;
+    }
+  }
+  return { ok: true, rootId: dropRoot.id, created, totalSubfolders: existingSubs.size };
+}
+
 async function checkExtensionAutoReload() {
   try {
     // Store-installed extensions are auto-updated natively by Chrome/Comet
@@ -544,6 +781,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   chrome.alarms.create('crashSnapshotTick', { periodInMinutes: 10 });
   chrome.alarms.create('extUpdateTick', { periodInMinutes: 5 });
   await updateBadge();
+  setupContextMenus();
   await checkExtensionAutoReload();
 });
 
@@ -552,6 +790,7 @@ chrome.runtime.onStartup.addListener(async () => {
   chrome.alarms.create('crashSnapshotTick', { periodInMinutes: 10 });
   chrome.alarms.create('extUpdateTick', { periodInMinutes: 5 });
   await updateBadge();
+  setupContextMenus();
   await checkExtensionAutoReload();
 });
 
@@ -694,6 +933,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
         case 'CHECK_EXT_UPDATE':
           return await checkExtensionAutoReload();
+        case 'SEARCH_FOLDERS':
+          return await searchCompanionFolders(String(msg.q || ''), Number(msg.limit || 30));
+        case 'LIST_FOLDERS':
+          return await listCompanionFolders(String(msg.prefix || ''), Number(msg.limit || 60));
+        case 'GET_RECENT_FOLDERS':
+          return { ok: true, folders: await getRecentFolders() };
+        case 'SAVE_BOOKMARK_TO_FOLDER':
+          return await saveBookmarkToVault(msg.url, msg.title || '', msg.folder || '');
+        case 'SETUP_DROP_FOLDERS':
+          return await setupMagicDropFolders();
         case 'CONTEXT_SWAP':
           return await contextSwapWorkspace(msg.workspaceId, msg.freezeCurrent !== false);
         case 'DEDUP_TABS':

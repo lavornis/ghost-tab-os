@@ -318,3 +318,42 @@ body.sidepanel .sp-nav { display: flex; }
   padding: 10px 12px; border-top: 1px solid var(--border, #e2e8f0);
   background: var(--surface-soft, #f8fafc);
 }
+
+/* Vault Folders Drag & Drop View (Side Panel + Board) */
+.folder-toolbar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.folder-search-inp {
+  width: 100%; background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: 10px; padding: 9px 12px; color: var(--text); font-size: 13px; outline: none;
+}
+.folder-search-inp:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.folder-drop-hint {
+  font-size: 12px; color: var(--text-2); background: var(--accent-soft);
+  border: 1px dashed var(--accent); border-radius: 10px; padding: 8px 11px; line-height: 1.4;
+}
+.folder-chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.folder-chip {
+  background: var(--surface); border: 1px solid var(--border); color: var(--text);
+  border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 600;
+  cursor: pointer; transition: all 0.12s;
+}
+.folder-chip:hover, .folder-chip.drag-over {
+  background: var(--accent-soft); border-color: var(--accent); color: var(--accent); transform: scale(1.03);
+}
+.folder-drop-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px;
+}
+body.sidepanel .folder-drop-list { grid-template-columns: 1fr; }
+.folder-drop-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 11px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+  box-shadow: var(--shadow-sm); transition: all 0.14s;
+}
+.folder-drop-card:hover { border-color: var(--border-strong); }
+.folder-drop-card.drag-over {
+  border: 2px dashed var(--accent); background: var(--accent-soft); transform: scale(1.015);
+}
+.folder-drop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.folder-drop-name { font-size: 13px; font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-drop-path { font-size: 11px; color: var(--muted); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-drop-cnt { font-family: ui-monospace, monospace; font-size: 11px; color: var(--accent); font-weight: 700; flex-shrink: 0; }
+.folder-drop-acts { display: flex; gap: 6px; justify-content: flex-end; }

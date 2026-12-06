@@ -671,6 +671,210 @@ function appendQueueControls(stageActions, list) {
   }
 }
 
+function extractDraggedLink(ev) {
+  const dt = ev.dataTransfer;
+  if (!dt) return { url: '', title: '' };
+  const html = dt.getData('text/html') || '';
+  if (html) {
+    try {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const a = doc.querySelector('a[href]');
+      if (a && a.href && /^https?:\/\//i.test(a.href)) {
+        return { url: a.href, title: (a.textContent || '').trim() };
+      }
+    } catch {}
+  }
+  const uri = (dt.getData('text/uri-list') || '').split(/\r?\n/).find((l) => l && !l.startsWith('#') && /^https?:\/\//i.test(l.trim()));
+  if (uri) return { url: uri.trim(), title: (dt.getData('text/plain') || '').trim() };
+  const txt = (dt.getData('text/plain') || '').trim();
+  const m = txt.match(/https?:\/\/[^\s"'<>]+/i);
+  return { url: m ? m[0] : '', title: '' };
+}
+
+function attachFolderDropHandlers(el, folderPath, lang) {
+  el.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    el.classList.add('drag-over');
+  });
+  el.addEventListener('dragleave', () => {
+    el.classList.remove('drag-over');
+  });
+  el.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    el.classList.remove('drag-over');
+    const { url, title } = extractDraggedLink(e);
+    if (!url) return;
+    const res = await chrome.runtime.sendMessage({
+      type: 'SAVE_BOOKMARK_TO_FOLDER',
+      url,
+      title,
+      folder: folderPath,
+    });
+    if (res && res.ok) {
+      toast(t('foldersSavedToast', { folder: res.folder || folderPath }, lang));
+    }
+  });
+}
+
+let folderFilterQ = '';
+let folderSearchTimer = null;
+
+async function renderFoldersView(container, stageActions, lang) {
+  document.getElementById('stageTitle').textContent = t('foldersTitle', {}, lang);
+  document.getElementById('stageSub').textContent = t('foldersSub', {}, lang);
+
+  const setupBtn = document.createElement('button');
+  setupBtn.textContent = t('foldersSetupDrop', {}, lang);
+  setupBtn.addEventListener('click', async () => {
+    const r = await chrome.runtime.sendMessage({ type: 'SETUP_DROP_FOLDERS' });
+    if (r?.ok) {
+      toast(t('foldersDropCreated', { n: r.created || 0, total: r.totalSubfolders || 0 }, lang));
+    } else {
+      toast(`❌ ${r?.error || 'Error'}`);
+    }
+  });
+  stageActions.appendChild(setupBtn);
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'folder-toolbar';
+
+  const hint = document.createElement('div');
+  hint.className = 'folder-drop-hint';
+  hint.textContent = t('foldersDropHint', {}, lang);
+  toolbar.appendChild(hint);
+
+  const inp = document.createElement('input');
+  inp.type = 'search';
+  inp.className = 'folder-search-inp';
+  inp.placeholder = t('foldersSearchPh', {}, lang);
+  inp.value = folderFilterQ;
+  toolbar.appendChild(inp);
+
+  const chipRow = document.createElement('div');
+  chipRow.className = 'folder-chip-row';
+  toolbar.appendChild(chipRow);
+  container.appendChild(toolbar);
+
+  const listWrap = document.createElement('div');
+  listWrap.className = 'folder-drop-list';
+  container.appendChild(listWrap);
+
+  const recResp = await chrome.runtime.sendMessage({ type: 'GET_RECENT_FOLDERS' }).catch(() => ({ folders: [] }));
+  const recents = Array.isArray(recResp?.folders) ? recResp.folders : [];
+  if (recents.length) {
+    const lbl = document.createElement('span');
+    lbl.style.cssText = 'font-size:11.5px;color:var(--muted);font-weight:600';
+    lbl.textContent = t('foldersRecent', {}, lang);
+    chipRow.appendChild(lbl);
+    for (const fp of recents.slice(0, 6)) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'folder-chip';
+      chip.textContent = `📁 ${fp.split('/').pop()}`;
+      chip.title = fp;
+      chip.addEventListener('click', () => {
+        folderFilterQ = fp.split('/').pop();
+        inp.value = folderFilterQ;
+        loadList(folderFilterQ);
+      });
+      attachFolderDropHandlers(chip, fp, lang);
+      chipRow.appendChild(chip);
+    }
+  }
+
+  async function loadList(q) {
+    const resp = await chrome.runtime.sendMessage({ type: 'SEARCH_FOLDERS', q, limit: 45 }).catch(() => null);
+    listWrap.innerHTML = '';
+    if (resp?.offline) {
+      const msg = document.createElement('div');
+      msg.className = 'empty';
+      msg.textContent = t('foldersOffline', {}, lang);
+      listWrap.appendChild(msg);
+      return;
+    }
+    const folders = Array.isArray(resp?.folders) ? resp.folders : [];
+    if (!folders.length) {
+      const msg = document.createElement('div');
+      msg.className = 'empty';
+      msg.textContent = t('foldersEmpty', {}, lang);
+      listWrap.appendChild(msg);
+      return;
+    }
+    for (const f of folders) {
+      const card = document.createElement('div');
+      card.className = 'folder-drop-card';
+      attachFolderDropHandlers(card, f.path, lang);
+
+      const head = document.createElement('div');
+      head.className = 'folder-drop-head';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'folder-drop-name';
+      nameEl.textContent = `📁 ${f.name}`;
+      nameEl.title = f.path;
+      const cntEl = document.createElement('span');
+      cntEl.className = 'folder-drop-cnt';
+      cntEl.textContent = Number(f.count || 0).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
+      head.appendChild(nameEl);
+      head.appendChild(cntEl);
+      card.appendChild(head);
+
+      if (f.parent) {
+        const pathEl = document.createElement('div');
+        pathEl.className = 'folder-drop-path';
+        pathEl.textContent = f.path;
+        card.appendChild(pathEl);
+      }
+
+      const acts = document.createElement('div');
+      acts.className = 'folder-drop-acts';
+
+      const saveCur = document.createElement('button');
+      saveCur.className = 'sm primary';
+      saveCur.textContent = t('foldersSaveCur', {}, lang);
+      saveCur.addEventListener('click', async () => {
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        if (!tab || !tab.url || (!tab.url.startsWith('http://') && !tab.url.startsWith('https://'))) {
+          toast(t('popupSpecialTab', {}, lang));
+          return;
+        }
+        const r = await chrome.runtime.sendMessage({
+          type: 'SAVE_BOOKMARK_TO_FOLDER',
+          url: tab.url,
+          title: tab.title || '',
+          folder: f.path,
+        });
+        if (r?.ok) toast(t('foldersSavedToast', { folder: r.folder || f.path }, lang));
+      });
+      acts.appendChild(saveCur);
+
+      const base = (settings?.companionUrl || 'http://127.0.0.1:4884').replace(/\/$/, '');
+      const openBtn = document.createElement('button');
+      openBtn.className = 'sm';
+      openBtn.textContent = '↗';
+      openBtn.title = t('foldersOpenVault', {}, lang);
+      openBtn.addEventListener('click', () => {
+        chrome.runtime.sendMessage({
+          type: 'OPEN_URL',
+          url: `${base}/?tab=bookmarks&folder=${encodeURIComponent(f.path)}`,
+          background: false,
+        });
+      });
+      acts.appendChild(openBtn);
+
+      card.appendChild(acts);
+      listWrap.appendChild(card);
+    }
+  }
+
+  inp.addEventListener('input', () => {
+    folderFilterQ = inp.value;
+    clearTimeout(folderSearchTimer);
+    folderSearchTimer = setTimeout(() => loadList(folderFilterQ), 80);
+  });
+
+  await loadList(folderFilterQ);
+}
+
 function renderMain() {
   const lang = getLang(settings?.lang);
   const q = document.getElementById('searchInput').value.trim().toLowerCase();
@@ -927,6 +1131,11 @@ function renderMain() {
     return;
   }
 
+  if (currentTab === 'folders') {
+    renderFoldersView(container, stageActions, lang);
+    return;
+  }
+
   if (currentTab === 'settings') {
     document.getElementById('stageTitle').textContent = t('setTitle', {}, lang);
     document.getElementById('stageSub').textContent = t('setSub', {}, lang);
@@ -943,6 +1152,7 @@ function renderMain() {
       <div><label>${t('setWlLabel', {}, lang)}</label><textarea id="sWl" rows="5">${(settings.whitelistDomains || []).join('\n')}</textarea></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button id="sSave" class="primary">${t('setSave', {}, lang)}</button>
+        <button id="sSetupDrop">${t('foldersSetupDrop', {}, lang)}</button>
         <button id="sExpJson">${t('setExpJson', {}, lang)}</button>
         <button id="sExpMd">${t('setExpMd', {}, lang)}</button>
         <button id="sExpHtml">${t('setExpHtml', {}, lang)}</button>
@@ -950,6 +1160,12 @@ function renderMain() {
       </div>
     `;
     container.appendChild(box);
+
+    box.querySelector('#sSetupDrop').addEventListener('click', async () => {
+      const r = await chrome.runtime.sendMessage({ type: 'SETUP_DROP_FOLDERS' });
+      if (r?.ok) toast(t('foldersDropCreated', { n: r.created || 0, total: r.totalSubfolders || 0 }, lang));
+      else toast(`❌ ${r?.error || 'Error'}`);
+    });
 
     box.querySelector('#sSave').addEventListener('click', async () => {
       await saveSettings({

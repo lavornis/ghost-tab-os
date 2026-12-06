@@ -58,6 +58,16 @@
     .hint { font-size: 10.5px; color: #64748b; font-family: ui-monospace, monospace; }
     button.primary .hint { color: rgba(255,255,255,0.8); }
     .msg { font-size: 12px; color: #059669; font-weight: 600; text-align: center; margin-top: 8px; min-height: 16px; }
+    .quick-save-box {
+      margin-top: 10px; padding-top: 10px; border-top: 1px solid #e2e8f0;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .folder-chips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 92px; overflow-y: auto; }
+    .f-chip {
+      width: auto; padding: 4px 9px; font-size: 11.2px; border-radius: 999px;
+      background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; font-weight: 600;
+    }
+    .f-chip:hover { background: #2563eb; border-color: #2563eb; color: #fff; }
     .brand-ico-img { width: 24px; height: 24px; border-radius: 6px; display: block; object-fit: contain; }
   </style>
 </head>
@@ -91,6 +101,11 @@
     <button id="btnFreezeInactive"><span data-i18n="popupBtnFreezeInact">🧊 Inaktive Fenster einfrieren</span><span class="hint">⌥⇧X</span></button>
     <button id="btnDiscard"><span data-i18n="popupBtnDiscard">💤 Inaktive Tabs schlafen legen</span><span class="hint">0 MB RAM</span></button>
     <button id="btnDedup"><span data-i18n="popupBtnDedup">🧹 Doppelte Tabs schließen</span><span class="hint" data-i18n="popupHintAllWin">Alle Fenster</span></button>
+  </div>
+
+  <div class="quick-save-box">
+    <input id="folderQ" class="search-inp" style="margin-bottom:0" type="text" data-i18n-placeholder="popupQuickFolderPh" placeholder="Aktiven Tab in Vault-Ordner speichern…" />
+    <div id="folderChips" class="folder-chips"></div>
   </div>
 
   <div id="msg" class="msg"></div>

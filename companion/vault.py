@@ -674,6 +674,70 @@ def list_folder_view(prefix: str = "", limit: int = 120, offset: int = 0) -> dic
     }
 
 
+def search_folders(q: str = "", limit: int = 40, db_path: Path | None = None) -> dict[str, Any]:
+    """Search bookmark folder paths at any nesting depth with recursive counts and relevance ranking."""
+    t0 = time.perf_counter()
+    conn = get_conn(db_path or DB_PATH)
+    try:
+        rows = conn.execute(
+            "SELECT folder, COUNT(*) AS cnt FROM items WHERE status != 'trashed' AND kind='bookmark' AND folder != '' GROUP BY folder"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    totals: dict[str, int] = {}
+    for raw_path, cnt in rows:
+        fpath = (raw_path or "").strip("/")
+        if not fpath:
+            continue
+        parts = [p.strip() for p in fpath.split("/") if p.strip()]
+        acc = ""
+        for part in parts:
+            acc = f"{acc}/{part}" if acc else part
+            totals[acc] = totals.get(acc, 0) + int(cnt)
+
+    q_clean = (q or "").strip()
+    q_lower = q_clean.lower()
+    tokens = [tok for tok in q_lower.split() if tok]
+
+    matches: list[tuple[int, int, str, str]] = []
+    for fpath, cnt in totals.items():
+        low = fpath.lower()
+        if tokens and not all(tok in low for tok in tokens):
+            continue
+        leaf = fpath.rsplit("/", 1)[-1].lower()
+        if not q_lower:
+            tier = 0
+        elif leaf == q_lower:
+            tier = 0
+        elif leaf.startswith(q_lower):
+            tier = 1
+        elif q_lower in leaf:
+            tier = 2
+        else:
+            tier = 3
+        matches.append((tier, -cnt, fpath.casefold(), fpath))
+
+    matches.sort(key=lambda x: (x[0], x[1], x[2]))
+    total_matches = len(matches)
+    cap = min(100, max(1, int(limit or 40)))
+    folders = []
+    for _tier, neg_cnt, _fold, fpath in matches[:cap]:
+        if "/" in fpath:
+            parent, name = fpath.rsplit("/", 1)
+        else:
+            parent, name = "", fpath
+        folders.append({"path": fpath, "name": name, "parent": parent, "count": -neg_cnt})
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    return {
+        "query": q_clean,
+        "elapsed_ms": elapsed_ms,
+        "total": total_matches,
+        "folders": folders,
+    }
+
+
 def get_folder_preview(folder: str, limit: int = 30) -> dict[str, Any]:
     """
     Fast hover-preview for any bookmark folder: returns up to `limit` direct links
