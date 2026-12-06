@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.6.2 (2026-12-06) — Live Incremental Thumbnail Backfill & Reddit Preview Support
+- **Sofort sichtbare Vorschaubilder (`companion/thumbnails.py`, `companion/server.py`, `companion/ui.html`):**
+  - `backfill_ghost_thumbnails()` speichert jedes geladene Vorschaubild ab sofort sofort einzeln in `vault.db` statt auf das Ende eines kompletten 250er-Batches zu warten.
+  - Neuer `async: true`-Modus + Live-Status-Endpunkt `GET /api/backfill-status`: Die Web-UI aktualisiert Karten alle ~2 Sekunden live während des Ladevorgangs.
+- **Reddit-Vorschaubilder & höhere Trefferquote:** Neuer Reddit-JSON-Extractor (`_fetch_reddit_preview`) für Reddit-Post-Medien + sanfteres Headless-Qualitätsgate (`min_kb=3.5`) für schlanke Textseiten.
+
 ## v1.6.1 (2026-12-06) — Automatic Website Preview Enrichment & Board Merge
 - **Automatisches Vorschaubild-Nachladen (`companion/thumbnails.py`, `companion/native_host.py`):** Wenn die Extension beim Einfrieren eines Fensters oder Hintergrund-Tabs keinen Live-Screenshot mitschickt, stellt der Companion das Item sofort in eine begrenzte 2-Worker-Hintergrund-Queue (`queue_enrich_item`) für YouTube/X/`og:image`/Headless-Chromium-Screenshots und Textauszüge.
 - **Hintergrund-Metadaten in der Extension (`extension/background.js`):** Beim Einfrieren wacher Hintergrund-Tabs liest `extractPageMeta()` neben Textauszug und Scroll-Position nun direkt auch `og:image` / `twitter:image` aus.

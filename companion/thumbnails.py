@@ -26,6 +26,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -168,6 +169,11 @@ def capture_headless_screenshot(url: str, dest: Path, timeout: float = 11.0) -> 
         return False
     if not url.startswith(("http://", "https://")):
         return False
+    # 2.5. Reddit post -> public JSON preview / selftext excerpt
+    ok_red, red_exc = _fetch_reddit_preview(url, dest)
+    if ok_red:
+        return fname, red_exc
+
     dom = extract_domain(url)
     if dom in ("127.0.0.1", "localhost"):
         return False
@@ -200,7 +206,7 @@ def capture_headless_screenshot(url: str, dest: Path, timeout: float = 11.0) -> 
             return False
 
         if raw_png.exists() and raw_png.stat().st_size > 2000:
-            return _save_thumb_jpeg(raw_png.read_bytes(), dest, top_biased=True, min_kb=6.5)
+            return _save_thumb_jpeg(raw_png.read_bytes(), dest, top_biased=True, min_kb=3.5)
     return False
 
 
@@ -228,6 +234,55 @@ def _extract_x_status_id(url: str) -> str | None:
         if m:
             return m.group(1)
     return None
+
+
+def _fetch_reddit_preview(url: str, dest: Path) -> tuple[bool, str]:
+    """Fetch preview image + selftext excerpt from Reddit's public JSON endpoint."""
+    p = urllib.parse.urlsplit(url)
+    host = (p.hostname or "").lower()
+    if not (host == "reddit.com" or host.endswith(".reddit.com")):
+        return False, ""
+    clean_path = p.path.rstrip("/")
+    if not re.search(r"/comments/[a-z0-9]+", clean_path, re.I):
+        return False, ""
+    try:
+        json_url = f"https://www.reddit.com{clean_path}.json?raw_json=1"
+        raw, _ = _get(json_url, timeout=5.0, max_bytes=600_000)
+        data = json.loads(raw.decode("utf-8", errors="ignore"))
+        post = None
+        if isinstance(data, list) and data:
+            children = (data[0].get("data") or {}).get("children") or []
+            if children and isinstance(children[0], dict):
+                post = children[0].get("data") or {}
+        if not isinstance(post, dict):
+            return False, ""
+        title = (post.get("title") or "").strip()
+        body = (post.get("selftext") or "").strip()
+        excerpt = (f"{title} — {body}" if title and body else (body or title))[:2000]
+
+        cand_imgs: list[str] = []
+        preview = post.get("preview") or {}
+        for img in preview.get("images") or []:
+            src = (img.get("source") or {}).get("url")
+            if src:
+                cand_imgs.append(html.unescape(src))
+        override = post.get("url_overridden_by_dest") or ""
+        if override.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+            cand_imgs.append(override)
+        thumb = post.get("thumbnail") or ""
+        if thumb.startswith("http"):
+            cand_imgs.append(html.unescape(thumb))
+
+        for iu in cand_imgs:
+            try:
+                iraw, _ = _get(iu, timeout=4.5)
+                if _save_thumb_jpeg(iraw, dest):
+                    return True, excerpt
+            except Exception:
+                continue
+        return False, excerpt
+    except Exception:
+        return False, ""
 
 
 def _parse_html_meta(raw_html: str, base_url: str) -> tuple[str | None, str]:
@@ -328,6 +383,11 @@ def fetch_thumb_and_excerpt(url: str, allow_headless: bool = True) -> tuple[str,
             return "", excerpt[:2000]
         except Exception:
             pass
+
+    # 2.5. Reddit post -> public JSON preview / selftext excerpt
+    ok_red, red_exc = _fetch_reddit_preview(url, dest)
+    if ok_red:
+        return fname, red_exc
 
     dom = extract_domain(url)
     if dom in ("127.0.0.1", "localhost"):
@@ -432,8 +492,45 @@ def queue_enrich_item(item_id: int, url: str, existing_excerpt: str = "") -> boo
     return True
 
 
-def backfill_ghost_thumbnails(limit: int = 250) -> dict[str, Any]:
-    """Fetches real screenshots + excerpts for all Ghost-Tabs missing a thumbnail."""
+_BACKFILL_LOCK = threading.Lock()
+_BACKFILL_STATE: dict[str, Any] = {
+    "running": False,
+    "total": 0,
+    "checked": 0,
+    "thumbs_added": 0,
+    "excerpts_added": 0,
+    "started_at": 0,
+    "finished_at": 0,
+    "headless_browser": "",
+}
+
+
+def get_backfill_status() -> dict[str, Any]:
+    with _BACKFILL_LOCK:
+        return dict(_BACKFILL_STATE)
+
+
+def _persist_single_enrichment(item_id: int, fname: str, exc: str, old_exc: str) -> tuple[bool, bool]:
+    added_thumb = bool(fname)
+    new_exc = exc if len(exc or "") > len(old_exc or "") else ""
+    added_exc = bool(new_exc)
+    if added_thumb or added_exc:
+        conn = get_conn()
+        with conn:
+            if added_thumb and added_exc:
+                conn.execute(
+                    "UPDATE items SET thumb = ?, excerpt = ? WHERE id = ?",
+                    (fname, new_exc, int(item_id)),
+                )
+            elif added_thumb:
+                conn.execute("UPDATE items SET thumb = ? WHERE id = ?", (fname, int(item_id)))
+            elif added_exc:
+                conn.execute("UPDATE items SET excerpt = ? WHERE id = ?", (new_exc, int(item_id)))
+        conn.close()
+    return added_thumb, added_exc
+
+
+def _run_backfill_sync(limit: int) -> dict[str, Any]:
     ensure_thumb_dirs()
     conn = get_conn()
     rows = conn.execute(
@@ -448,43 +545,68 @@ def backfill_ghost_thumbnails(limit: int = 250) -> dict[str, Any]:
     ).fetchall()
     conn.close()
 
-    if not rows:
-        return {"checked": 0, "thumbs_added": 0, "excerpts_added": 0}
+    hb = find_chromium_binary() or "none"
+    with _BACKFILL_LOCK:
+        _BACKFILL_STATE.update(
+            {
+                "running": bool(rows),
+                "total": len(rows),
+                "checked": 0,
+                "thumbs_added": 0,
+                "excerpts_added": 0,
+                "started_at": int(time.time()),
+                "finished_at": 0 if rows else int(time.time()),
+                "headless_browser": hb,
+            }
+        )
 
-    thumbs_added = 0
-    excerpts_added = 0
-    updates: list[tuple[str, str, int]] = []
+    if not rows:
+        return {"checked": 0, "thumbs_added": 0, "excerpts_added": 0, "headless_browser": hb}
 
     def work(row: Any) -> tuple[int, str, str, str]:
         fname, exc = fetch_thumb_and_excerpt(row["url"], allow_headless=True)
         return row["id"], fname, exc, row["excerpt"] or ""
 
-    # Polite concurrency (4 workers) so headless Chromium never spikes CPU/RAM
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        for item_id, fname, exc, old_exc in pool.map(work, rows):
-            new_exc = exc if len(exc) > len(old_exc) else old_exc
-            if fname:
-                thumbs_added += 1
-            if len(new_exc) > len(old_exc):
-                excerpts_added += 1
-            if fname or len(new_exc) > len(old_exc):
-                updates.append((fname, new_exc, item_id))
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            futs = [pool.submit(work, row) for row in rows]
+            for fut in concurrent.futures.as_completed(futs):
+                try:
+                    item_id, fname, exc, old_exc = fut.result()
+                    got_t, got_e = _persist_single_enrichment(item_id, fname, exc, old_exc)
+                except Exception:
+                    got_t, got_e = False, False
+                with _BACKFILL_LOCK:
+                    _BACKFILL_STATE["checked"] += 1
+                    if got_t:
+                        _BACKFILL_STATE["thumbs_added"] += 1
+                    if got_e:
+                        _BACKFILL_STATE["excerpts_added"] += 1
+    finally:
+        with _BACKFILL_LOCK:
+            _BACKFILL_STATE["running"] = False
+            _BACKFILL_STATE["finished_at"] = int(time.time())
 
-    if updates:
-        conn = get_conn()
-        with conn:
-            conn.executemany(
-                "UPDATE items SET thumb = CASE WHEN ? != '' THEN ? ELSE thumb END, excerpt = ? WHERE id = ?",
-                [(fn, fn, ex, iid) for fn, ex, iid in updates],
-            )
-        conn.close()
-
+    st = get_backfill_status()
     return {
-        "checked": len(rows),
-        "thumbs_added": thumbs_added,
-        "excerpts_added": excerpts_added,
-        "headless_browser": find_chromium_binary() or "none",
+        "checked": st["checked"],
+        "thumbs_added": st["thumbs_added"],
+        "excerpts_added": st["excerpts_added"],
+        "headless_browser": st["headless_browser"],
     }
+
+
+def backfill_ghost_thumbnails(limit: int = 250, async_run: bool = False) -> dict[str, Any]:
+    """Fetches real screenshots + excerpts incrementally for Ghost-Tabs missing a thumbnail."""
+    if async_run:
+        with _BACKFILL_LOCK:
+            if _BACKFILL_STATE["running"]:
+                return {"started": False, **dict(_BACKFILL_STATE)}
+            _BACKFILL_STATE["running"] = True
+        t = threading.Thread(target=_run_backfill_sync, args=(limit,), daemon=True)
+        t.start()
+        return {"started": True, **get_backfill_status()}
+    return _run_backfill_sync(limit)
 
 
 if __name__ == "__main__":

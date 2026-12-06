@@ -272,6 +272,10 @@ class TabOSHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "version": installer.current_version(), "ts": int(time.time())})
             return
 
+        if path == "/api/backfill-status":
+            self._send_json({"ok": True, **thumbnails.get_backfill_status()})
+            return
+
         if path == "/api/bridge/status":
             stats = vault.get_stats()
             ov = obsidian_sync.get_obsidian_vault_path()
@@ -653,7 +657,10 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/backfill-thumbs":
-                res = thumbnails.backfill_ghost_thumbnails(limit=int(body.get("limit", 250)))
+                res = thumbnails.backfill_ghost_thumbnails(
+                    limit=int(body.get("limit", 250)),
+                    async_run=bool(body.get("async", False)),
+                )
                 self._send_json({"ok": True, **res})
                 return
 

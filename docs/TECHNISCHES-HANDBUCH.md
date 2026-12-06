@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.6.1` · **Stand:** 06.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.6.2` · **Stand:** 06.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -100,6 +100,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 <!-- AUTO:HTTP_API:START -->
 | Methode | Endpoint | Beschreibung |
 |---|---|---|
+| `GET` | `/api/backfill-status` | Live-Fortschritt des laufenden Thumbnail-Backfills |
 | `GET` | `/api/backups` | Listet gespeicherte lokale Vault-Backups & Zielordner |
 | `GET` | `/api/backups/download` | Lädt ein Backup-Archiv direkt herunter |
 | `GET` | `/api/bridge/check-update` | GitHub-Releases Auto-Update-Prüfung (6 h Cache) |
@@ -116,7 +117,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `GET` | `/api/overview` | Vault-Statistiken, Comet-Telemetrie & Konfiguration |
 | `GET` | `/api/recent-batches` | Listet zuletzt eingefrorene Batch-Gruppen |
 | `GET` | `/api/search` | SQLite-FTS5 Volltextsuche (`q`, `kind`, `domain`, `folder`, `tag`, `limit`) |
-| `POST` | `/api/backfill-thumbs` | Lädt fehlende 16:9-Vorschaubilder im Hintergrund nach |
+| `POST` | `/api/backfill-thumbs` | Lädt fehlende 16:9-Vorschaubilder inkrementell (optional asynchron) nach |
 | `POST` | `/api/backups/create` | Erstellt manuelles SQLite- oder JSON-Backup (`.db.gz` / `.json.gz`) |
 | `POST` | `/api/backups/delete` | Löscht ein bestimmtes Backup-Archiv |
 | `POST` | `/api/backups/restore` | Prüft & stellt Backup sicher wieder her (inkl. Pre-Restore-Snapshot) |

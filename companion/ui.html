@@ -2882,11 +2882,39 @@
       toast(`⚡ ${res.reaped || 0} Tabs eingefroren${why} · noch ${res.live_tabs ?? '?'} aktiv`);
       refreshAll();
     }
+    let backfillPollTimer = null;
     async function backfillThumbs() {
-      toast('🖼️ Lade Vorschaubilder für Ghost-Tabs...');
-      const r = await api('/api/backfill-thumbs', { limit: 250 });
-      toast(`🖼️ Fertig: ${r.thumbs_added} neue Vorschaubilder geladen!`);
-      refreshAll();
+      toast(lang === 'de' ? '🖼️ Lade fehlende Vorschaubilder im Hintergrund…' : '🖼️ Fetching missing thumbnails in background…');
+      await api('/api/backfill-thumbs', { limit: 250, async: true });
+      if (backfillPollTimer) clearInterval(backfillPollTimer);
+      let lastAdded = 0;
+      backfillPollTimer = setInterval(async () => {
+        try {
+          const st = await api('/api/backfill-status');
+          if ((st.thumbs_added || 0) > lastAdded) {
+            lastAdded = st.thumbs_added;
+            toast(
+              lang === 'de'
+                ? `🖼️ ${st.checked}/${st.total} geprüft · +${st.thumbs_added} neue Bilder`
+                : `🖼️ ${st.checked}/${st.total} checked · +${st.thumbs_added} thumbnails`
+            );
+            refreshAll(false);
+          }
+          if (!st.running) {
+            clearInterval(backfillPollTimer);
+            backfillPollTimer = null;
+            toast(
+              lang === 'de'
+                ? `🖼️ Fertig: +${st.thumbs_added || 0} neue Vorschaubilder geladen (${st.checked || 0} geprüft)`
+                : `🖼️ Done: +${st.thumbs_added || 0} new thumbnails (${st.checked || 0} checked)`
+            );
+            refreshAll(false);
+          }
+        } catch {
+          clearInterval(backfillPollTimer);
+          backfillPollTimer = null;
+        }
+      }, 2200);
     }
 
     document.getElementById('searchInput').addEventListener('input', () => {
