@@ -61,7 +61,7 @@
 - **Kein Doppelt-Gemoppelt beim Wieder-Aktivieren (`pop_from_ghost: true`):**
   - Im Side Panel und auf dem Board verschwindet jeder wiedergeöffnete Ghost-Tab sofort aus der geparkten Liste (`status = 'thawed'`, inkl. `↩ Rückgängig`-Toast), bleibt aber für die Gruppen-Konstellation und Suche erhalten (Bookmarks bleiben unberührt).
 - **Chrome Web Store Ready & CI Auto-Publish:**
-  - `manifest.json` `description` auf `<= 132` Zeichen optimiert, Store-managed Auto-Reload-Weiche (`update_url`), zweisprachige `PRIVACY.md`, anonymisierte Store-Grafiken (`docs/store-assets/`), `scripts/setup_cws_secrets.sh`, `docs/CHROME-WEB-STORE-SETUP.md` sowie automatischer Job `publish-chrome-web-store` in `.github/workflows/release.yml`.
+  - `manifest.json` `description` auf `<= 132` Zeichen optimiert, Store-managed Auto-Reload-Weiche (`update_url`), zweisprachige `PRIVACY.md`, anonymisierte Store-Grafiken (`docs/store-assets/`) sowie automatischer Job `publish-chrome-web-store` in `.github/workflows/release.yml`.
 
 ## v1.3.1 (2026-12-04) — Automatic Extension Auto-Update & Self-Reload
 - **Vollautomatisches Extension-Update (`~/.tab-os/extension/`):** Der Companion (`companion/installer.py`, `companion/server.py`) prüft alle 6 Stunden (sowie über `tabos update-extension` / `POST /api/bridge/update-extension`) auf neue GitHub-Releases, lädt das Extension-ZIP über HTTPS herunter, prüft die **SHA256-Prüfsumme** gegen `SHA256SUMS.txt` (inkl. Zip-Slip-Schutz) und aktualisiert `~/.tab-os/extension/` atomar in-place.
