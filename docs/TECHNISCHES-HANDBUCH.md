@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.6.2` · **Stand:** 06.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.7.0` · **Stand:** 06.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.

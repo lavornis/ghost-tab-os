@@ -25,6 +25,7 @@ DATA_DIR = Path.home() / ".tab-os"
 EXT_DIR = DATA_DIR / "extension"
 DEFAULT_GITHUB_REPO = "lavornis/ghost-tab-os"
 NATIVE_HOST_NAME = "com.ghosttab.companion"
+FIREFOX_ADDON_ID = "ghost-tab-os@lavornis.dev"
 
 
 def current_version() -> str:
@@ -336,53 +337,77 @@ def register_native_messaging(extension_ids: list[str] | None = None) -> list[st
         "allowed_origins": allowed,
     }
     manifest_json = json.dumps(manifest, indent=2)
+
+    firefox_manifest = {
+        "name": NATIVE_HOST_NAME,
+        "description": "Ghost-Tab OS Companion Native Messaging Host",
+        "path": host_path,
+        "type": "stdio",
+        "allowed_extensions": [FIREFOX_ADDON_ID],
+    }
+    firefox_manifest_json = json.dumps(firefox_manifest, indent=2)
     written: list[str] = []
 
-    if sys_name == "darwin":
-        targets = [
-            Path.home() / "Library/Application Support/Google/Chrome/NativeMessagingHosts",
-            Path.home() / "Library/Application Support/Comet/NativeMessagingHosts",
-            Path.home() / "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts",
-            Path.home() / "Library/Application Support/Microsoft Edge/NativeMessagingHosts",
-        ]
-        for d in targets:
-            if d.parent.exists():
+    def _write_targets(targets: list[tuple[Path, bool]], payload: str) -> None:
+        for d, force in targets:
+            if force or d.parent.exists():
                 d.mkdir(parents=True, exist_ok=True)
                 f = d / f"{NATIVE_HOST_NAME}.json"
-                f.write_text(manifest_json, encoding="utf-8")
+                f.write_text(payload, encoding="utf-8")
                 written.append(str(f))
 
-    elif sys_name == "linux":
-        targets = [
-            Path.home() / ".config/google-chrome/NativeMessagingHosts",
-            Path.home() / ".config/chromium/NativeMessagingHosts",
-            Path.home() / ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts",
-            Path.home() / ".config/microsoft-edge/NativeMessagingHosts",
+    if sys_name == "darwin":
+        app_support = Path.home() / "Library/Application Support"
+        chromium_targets = [
+            (app_support / "Google/Chrome/NativeMessagingHosts", False),
+            (app_support / "Comet/NativeMessagingHosts", False),
+            (app_support / "BraveSoftware/Brave-Browser/NativeMessagingHosts", False),
+            (app_support / "Microsoft Edge/NativeMessagingHosts", False),
         ]
-        for d in targets:
-            if d.parent.exists():
-                d.mkdir(parents=True, exist_ok=True)
-                f = d / f"{NATIVE_HOST_NAME}.json"
-                f.write_text(manifest_json, encoding="utf-8")
-                written.append(str(f))
+        ff_present = (app_support / "Firefox").exists() or Path("/Applications/Firefox.app").exists()
+        firefox_targets = [
+            (app_support / "Mozilla/NativeMessagingHosts", ff_present),
+            (app_support / "LibreWolf/NativeMessagingHosts", False),
+        ]
+        _write_targets(chromium_targets, manifest_json)
+        _write_targets(firefox_targets, firefox_manifest_json)
+
+    elif sys_name == "linux":
+        chromium_targets = [
+            (Path.home() / ".config/google-chrome/NativeMessagingHosts", False),
+            (Path.home() / ".config/chromium/NativeMessagingHosts", False),
+            (Path.home() / ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts", False),
+            (Path.home() / ".config/microsoft-edge/NativeMessagingHosts", False),
+        ]
+        firefox_targets = [
+            (Path.home() / ".mozilla/native-messaging-hosts", (Path.home() / ".mozilla").exists()),
+            (Path.home() / ".var/app/org.mozilla.firefox/.mozilla/native-messaging-hosts", False),
+        ]
+        _write_targets(chromium_targets, manifest_json)
+        _write_targets(firefox_targets, firefox_manifest_json)
 
     elif sys_name == "windows":
         manifest_file = DATA_DIR / f"{NATIVE_HOST_NAME}.json"
         manifest_file.write_text(manifest_json, encoding="utf-8")
+        firefox_manifest_file = DATA_DIR / f"{NATIVE_HOST_NAME}.firefox.json"
+        firefox_manifest_file.write_text(firefox_manifest_json, encoding="utf-8")
         try:
             import winreg  # type: ignore
 
-            for reg_path in (
-                rf"Software\Google\Chrome\NativeMessagingHosts\{NATIVE_HOST_NAME}",
-                rf"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\{NATIVE_HOST_NAME}",
-                rf"Software\Microsoft\Edge\NativeMessagingHosts\{NATIVE_HOST_NAME}",
-            ):
+            reg_entries = [
+                (rf"Software\Google\Chrome\NativeMessagingHosts\{NATIVE_HOST_NAME}", manifest_file),
+                (rf"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\{NATIVE_HOST_NAME}", manifest_file),
+                (rf"Software\Microsoft\Edge\NativeMessagingHosts\{NATIVE_HOST_NAME}", manifest_file),
+                (rf"Software\Mozilla\NativeMessagingHosts\{NATIVE_HOST_NAME}", firefox_manifest_file),
+            ]
+            for reg_path, target_file in reg_entries:
                 key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, reg_path)
-                winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(manifest_file))
+                winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(target_file))
                 winreg.CloseKey(key)
                 written.append(f"HKCU\\{reg_path}")
         except Exception:
             written.append(str(manifest_file))
+            written.append(str(firefox_manifest_file))
 
     return written
 

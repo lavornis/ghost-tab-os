@@ -83,8 +83,14 @@ document.getElementById('btnBoard').addEventListener('click', async () => {
 
 document.getElementById('btnSidePanel').addEventListener('click', async () => {
   try {
-    const win = await chrome.windows.getCurrent();
-    if (chrome.sidePanel?.open) await chrome.sidePanel.open({ windowId: win.id });
+    if (chrome.sidePanel?.open) {
+      const win = await chrome.windows.getCurrent();
+      await chrome.sidePanel.open({ windowId: win.id });
+    } else if (globalThis.browser?.sidebarAction?.open) {
+      await globalThis.browser.sidebarAction.open();
+    } else {
+      chrome.runtime.sendMessage({ type: 'OPEN_BOARD' }).catch(() => {});
+    }
     window.close();
   } catch (e) {
     showMsg(t('popupNoSidePanel', {}, curLang));

@@ -35,10 +35,19 @@ jobs:
           VER=$(cat VERSION | tr -d '[:space:]')
           mkdir -p dist
           (cd extension && zip -rq "../dist/ghost-tab-os-extension-v${VER}.zip" . -x "*.DS_Store")
+      - name: Package Firefox Extension ZIP
+        run: |
+          VER=$(cat VERSION | tr -d '[:space:]')
+          python3 scripts/build_firefox.py --check
+          python3 scripts/build_firefox.py --out-zip "dist/ghost-tab-os-firefox-v${VER}.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: extension-zip
-          path: dist/*.zip
+          path: dist/ghost-tab-os-extension-v*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firefox-extension-zip
+          path: dist/ghost-tab-os-firefox-v*.zip
 
   build-companion:
     needs: verify-and-package-extension
@@ -69,6 +78,7 @@ jobs:
           pyinstaller --onefile --name "$BASE" \
             --paths companion \
             --add-data "companion/ui.html${SEP}." \
+            --add-data "companion/logo.png${SEP}." \
             --add-data "VERSION${SEP}." \
             companion/cli.py
       - uses: actions/upload-artifact@v4

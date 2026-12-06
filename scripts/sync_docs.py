@@ -173,6 +173,7 @@ def sync_all(check_only: bool = False) -> bool:
         "DOWNLOAD_LINKS": "\n".join(
             [
                 f"- **Chrome / Comet / Brave / Edge Extension:** [`ghost-tab-os-extension-v{ver}.zip`](https://github.com/{GITHUB_REPO}/releases/latest)",
+                f"- **Firefox Extension (AMO / Developer Edition / Unpacked):** [`ghost-tab-os-firefox-v{ver}.zip`](https://github.com/{GITHUB_REPO}/releases/latest)",
                 f"- **macOS Companion (Apple Silicon & Intel):** [`ghost-tab-companion-macos-arm64`](https://github.com/{GITHUB_REPO}/releases/latest) / `macos-x64`",
                 f"- **Windows Companion (64-bit):** [`ghost-tab-companion-windows-x64.exe`](https://github.com/{GITHUB_REPO}/releases/latest)",
                 f"- **Linux Companion (64-bit / ARM64):** [`ghost-tab-companion-linux-x64`](https://github.com/{GITHUB_REPO}/releases/latest)",

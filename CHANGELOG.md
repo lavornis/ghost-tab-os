@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.7.0 (2026-12-06) — Full Firefox MV3 Compatibility & Native Messaging Support
+- **Firefox Extension Builder (`scripts/build_firefox.py`):**
+  - Generiert aus demselben `extension/`-Codebasis ohne Code-Duplikation ein vollwertiges Firefox-MV3-Paket (`browser_specific_settings.gecko` mit ID `ghost-tab-os@lavornis.dev`, `strict_min_version: "121.0"`, `background.scripts`, `sidebar_action` statt `side_panel`, Bereinigung Chromium-spezifischer Berechtigungen wie `sidePanel`/`tabGroups`).
+- **Cross-Browser Extension (`extension/popup.js`, `extension/background.js`):**
+  - `#btnSidePanel` nutzt nach `chrome.sidePanel?.open` nun nahtlos `browser.sidebarAction?.open()` (unter Beibehaltung des Firefox-User-Gesture-Handlers) und fällt andernfalls auf `OPEN_BOARD` zurück.
+  - `isSpecialUrl()` schützt zusätzlich Firefox-interne Schemata (`moz-extension://`, `resource://`, `view-source:`); `checkExtensionAutoReload()` berücksichtigt `browser_specific_settings.gecko.update_url`; `Magic Drop` und Bookmark-Auflösung unterstützen Firefox-Stammknoten (`root________` und `toolbar_____`).
+- **Companion Native Messaging (`companion/installer.py`):**
+  - Registriert Native-Messaging-Host-Manifeste zusätzlich für Firefox / Mozilla (inkl. LibreWolf) auf macOS (`~/Library/Application Support/Mozilla/NativeMessagingHosts/`), Linux (`~/.mozilla/native-messaging-hosts/`) und Windows (`HKCU\Software\Mozilla\NativeMessagingHosts\...`) mit `"allowed_extensions": ["ghost-tab-os@lavornis.dev"]`.
+- **CI/CD & Release-Packaging (`.github/workflows/release.yml`, `scripts/sync_docs.py`):**
+  - GitHub-Release baut und veröffentlicht zusätzlich `ghost-tab-os-firefox-v<VERSION>.zip` (getrennt vom Chrome-Web-Store-Artefakt) und bündelt `companion/logo.png` im Companion-Binary.
+
 ## v1.6.2 (2026-12-06) — Live Incremental Thumbnail Backfill & Reddit Preview Support
 - **Sofort sichtbare Vorschaubilder (`companion/thumbnails.py`, `companion/server.py`, `companion/ui.html`):**
   - `backfill_ghost_thumbnails()` speichert jedes geladene Vorschaubild ab sofort sofort einzeln in `vault.db` statt auf das Ende eines kompletten 250er-Batches zu warten.

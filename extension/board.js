@@ -27,6 +27,10 @@ import {
 const params = new URLSearchParams(window.location.search);
 if (params.get('mode') === 'sidepanel' || window.innerWidth < 680) {
   document.body.classList.add('sidepanel');
+} else if (chrome.tabs?.getCurrent) {
+  chrome.tabs.getCurrent().then((tab) => {
+    if (!tab) document.body.classList.add('sidepanel');
+  }).catch(() => {});
 }
 
 let settings = null;

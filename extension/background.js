@@ -33,10 +33,13 @@ function isSpecialUrl(url) {
   return (
     url.startsWith('chrome://') ||
     url.startsWith('chrome-extension://') ||
+    url.startsWith('moz-extension://') ||
+    url.startsWith('resource://') ||
     url.startsWith('edge://') ||
     url.startsWith('about:') ||
     url.startsWith('comet://') ||
     url.startsWith('devtools://') ||
+    url.startsWith('view-source:') ||
     url === BOARD_URL
   );
 }
@@ -684,8 +687,8 @@ async function resolveDropTarget(node) {
     hops += 1;
     const nodes = await chrome.bookmarks.get(curId).catch(() => []);
     const p = nodes && nodes[0];
-    if (!p || !p.parentId) break; // stop before root ('0')
-    if (p.parentId !== '0') ancestors.unshift(p.title);
+    if (!p || !p.parentId) break; // stop before root ('0' / 'root________')
+    if (p.parentId !== '0' && p.parentId !== 'root________') ancestors.unshift(p.title);
     if (p.title === DROP_ROOT_NAME) {
       const subParts = ancestors.slice(1);
       if (!subParts.length) {
@@ -732,7 +735,7 @@ async function setupMagicDropFolders() {
   if (!chrome.bookmarks) return { ok: false, error: 'Bookmarks API unavailable' };
   const tree = await chrome.bookmarks.getTree();
   const rootChildren = tree?.[0]?.children || [];
-  const barNode = rootChildren.find((c) => c.id === '1') || rootChildren[0];
+  const barNode = rootChildren.find((c) => c.id === '1' || c.id === 'toolbar_____') || rootChildren[0];
   if (!barNode) return { ok: false, error: 'Bookmarks bar not found' };
 
   const barItems = await chrome.bookmarks.getChildren(barNode.id);
@@ -764,8 +767,11 @@ async function setupMagicDropFolders() {
 
 async function checkExtensionAutoReload() {
   try {
-    // Store-installed extensions are auto-updated natively by Chrome/Comet
-    if (chrome.runtime.getManifest().update_url) return { reloaded: false, storeManaged: true };
+    // Store-installed extensions are auto-updated natively by Chrome/Comet/Firefox
+    const mf = chrome.runtime.getManifest();
+    if (mf.update_url || mf.browser_specific_settings?.gecko?.update_url) {
+      return { reloaded: false, storeManaged: true };
+    }
     const settings = await getSettings();
     if (!settings.companionEnabled || !settings.companionUrl) return { reloaded: false };
     const base = settings.companionUrl.replace(/\/$/, '');
