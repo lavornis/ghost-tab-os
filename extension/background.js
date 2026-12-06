@@ -116,14 +116,26 @@ async function extractPageMeta(tabId) {
           document.querySelector('meta[name="description"]')?.content ||
           document.querySelector('meta[property="og:description"]')?.content ||
           '';
+        const rawImg =
+          document.querySelector('meta[property="og:image"]')?.content ||
+          document.querySelector('meta[name="twitter:image"]')?.content ||
+          document.querySelector('meta[property="og:image:url"]')?.content ||
+          '';
+        let ogImage = '';
+        if (rawImg) {
+          try {
+            const abs = new URL(rawImg.trim(), location.href).href;
+            if (abs.startsWith('http://') || abs.startsWith('https://')) ogImage = abs;
+          } catch {}
+        }
         const bodyTxt = (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 600);
         const excerpt = meta ? `${meta.trim()} — ${bodyTxt}` : bodyTxt;
-        return { excerpt: excerpt.slice(0, 700), scrollY: Math.round(window.scrollY || 0) };
+        return { excerpt: excerpt.slice(0, 700), scrollY: Math.round(window.scrollY || 0), ogImage };
       }
     });
-    return results?.[0]?.result || { excerpt: '', scrollY: 0 };
+    return results?.[0]?.result || { excerpt: '', scrollY: 0, ogImage: '' };
   } catch {
-    return { excerpt: '', scrollY: 0 };
+    return { excerpt: '', scrollY: 0, ogImage: '' };
   }
 }
 
@@ -189,6 +201,13 @@ async function freezeSingleTab(tab, workspaceId = '', workspaceName = '', closeA
   if (tab.active && (!cached || cached.url !== tab.url)) {
     const fresh = await captureActiveTabPreview(tab);
     if (fresh) cached = fresh;
+  } else if ((!cached?.screenshot || !cached?.excerpt) && !tab.active && !tab.discarded && tab.id) {
+    const bgMeta = await extractPageMeta(tab.id);
+    cached = {
+      screenshot: cached?.screenshot || bgMeta.ogImage || '',
+      excerpt: cached?.excerpt || bgMeta.excerpt || '',
+      scrollY: cached?.scrollY || bgMeta.scrollY || 0
+    };
   }
   const groupMap = await getTabGroupMap();
   const grp = tab.groupId && tab.groupId !== -1 ? groupMap.get(tab.groupId) : null;
@@ -254,15 +273,28 @@ async function freezeWindow(windowId, customName = '', closeAfter = true) {
 
   let savedCount = 0;
   for (const t of eligible) {
-    const cached = liveThumbs.get(t.id);
+    let cached = liveThumbs.get(t.id);
+    const hasMatch = cached && cached.url === t.url;
+    if ((!hasMatch || !cached.screenshot) && !t.active && !t.discarded && t.id) {
+      const bgMeta = await extractPageMeta(t.id);
+      if (bgMeta.ogImage || bgMeta.excerpt) {
+        cached = {
+          url: t.url,
+          screenshot: (hasMatch && cached.screenshot) || bgMeta.ogImage || '',
+          excerpt: (hasMatch && cached.excerpt) || bgMeta.excerpt || '',
+          scrollY: (hasMatch && cached.scrollY) || bgMeta.scrollY || 0
+        };
+      }
+    }
+    const finalMatch = cached && cached.url === t.url;
     const grp = t.groupId && t.groupId !== -1 ? groupMap.get(t.groupId) : null;
     const savedRec = await putGhostTab({
       url: t.url,
       title: t.title,
       favIconUrl: t.favIconUrl || '',
-      screenshot: cached && cached.url === t.url ? cached.screenshot : '',
-      excerpt: cached && cached.url === t.url ? cached.excerpt : '',
-      scrollY: cached && cached.url === t.url ? cached.scrollY : 0,
+      screenshot: finalMatch ? cached.screenshot : '',
+      excerpt: finalMatch ? cached.excerpt : '',
+      scrollY: finalMatch ? cached.scrollY : 0,
       workspaceId: wsId,
       workspaceName: wsName,
       groupTitle: grp?.title || '',

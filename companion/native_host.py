@@ -114,6 +114,16 @@ def handle_message(msg: dict[str, Any]) -> dict[str, Any]:
                     (ws_id, ws_name, now),
                 )
         conn.close()
+        if item_id and not thumb_name:
+            try:
+                if vault.load_config().get("enrich_on_freeze", True):
+                    thumbnails.queue_enrich_item(
+                        int(item_id),
+                        url,
+                        existing_excerpt=str(msg.get("excerpt") or ""),
+                    )
+            except Exception:
+                pass
         return {"ok": True, "id": item_id, "thumb": thumb_name}
 
     if action == "search":

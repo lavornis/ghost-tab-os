@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.6.1 (2026-12-06) — Automatic Website Preview Enrichment & Board Merge
+- **Automatisches Vorschaubild-Nachladen (`companion/thumbnails.py`, `companion/native_host.py`):** Wenn die Extension beim Einfrieren eines Fensters oder Hintergrund-Tabs keinen Live-Screenshot mitschickt, stellt der Companion das Item sofort in eine begrenzte 2-Worker-Hintergrund-Queue (`queue_enrich_item`) für YouTube/X/`og:image`/Headless-Chromium-Screenshots und Textauszüge.
+- **Hintergrund-Metadaten in der Extension (`extension/background.js`):** Beim Einfrieren wacher Hintergrund-Tabs liest `extractPageMeta()` neben Textauszug und Scroll-Position nun direkt auch `og:image` / `twitter:image` aus.
+- **Sauberer Abgleich im Extension-Board (`extension/board.js`, `extension/board.html`):** `getMergedGhosts()` übernimmt bei übereinstimmender URL automatisch fertige Companion-Vorschaubilder (`/thumbs/...`), wenn der lokale IndexedDB-Eintrag noch keins besitzt; zusätzlich gibt es in der Sidebar nun den Direkt-Button **`🖼️ Vorschaubilder laden`**.
+
 ## v1.6.0 (2026-12-06) — Effortless Link-to-Folder Filing (Context Picker, Side Panel Drop & Magic Bar Folders)
 - **A — Rechtsklick auf jeden Link/Tab → Quick-Folder-Picker (`extension/quick_save.js`, `contextMenus`):**
   - Neuer Kontextmenü-Eintrag **`🎈 In Ghost-Tab Vault-Ordner speichern…`** öffnet direkt über jeder Webseite ein isoliertes Shadow-DOM-Schnellfeld mit Relevanz-Ordnersuche (`GET /api/folders/search`), zuletzt genutzten Zielordner-Chips, Pfeiltasten-Navigation (`↑↓`, `Enter`) und Sofort-Erstellung neuer Unterordner.

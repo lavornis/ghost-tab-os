@@ -61,7 +61,7 @@ async function probeCompanion() {
     companionStatus = d?.ok ? d : null;
     if (companionStatus) {
       // Pull currently parked Companion Ghost-Tabs so the Side Panel mirrors the active vault
-      const gr = await fetch(`${base}/api/search?kind=ghost_tab&limit=100`);
+      const gr = await fetch(`${base}/api/search?kind=ghost_tab&limit=400`);
       const gd = await gr.json();
       companionGhosts = (gd.items || []).map((it) => ({
         id: `cmp_${it.id}`,
@@ -97,8 +97,20 @@ async function probeCompanion() {
 
 function getMergedGhosts() {
   if (!companionGhosts.length) return ghosts;
-  const seen = new Set(ghosts.map((g) => g.url));
-  return [...ghosts, ...companionGhosts.filter((c) => !seen.has(c.url))].sort(
+  const byUrl = new Map(companionGhosts.map((c) => [c.url, c]));
+  const enriched = ghosts.map((g) => {
+    const cmp = byUrl.get(g.url);
+    if (!cmp) return g;
+    return {
+      ...g,
+      screenshot: g.screenshot || cmp.screenshot || '',
+      excerpt: g.excerpt || cmp.excerpt || '',
+      favIconUrl: g.favIconUrl || cmp.favIconUrl || '',
+      groupCount: Math.max(Number(g.groupCount || 1), Number(cmp.groupCount || 1))
+    };
+  });
+  const seen = new Set(enriched.map((g) => g.url));
+  return [...enriched, ...companionGhosts.filter((c) => !seen.has(c.url))].sort(
     (a, b) => (b.frozenAt || 0) - (a.frozenAt || 0)
   );
 }
@@ -106,6 +118,7 @@ function getMergedGhosts() {
 function updateCompanionUI() {
   const pill = document.getElementById('companionPill');
   const obsBtn = document.getElementById('btnObsidianSync');
+  const bfBtn = document.getElementById('btnBackfillThumbs');
   if (!pill) return;
   const lang = getLang(settings?.lang);
   if (companionStatus) {
@@ -113,10 +126,12 @@ function updateCompanionUI() {
     pill.textContent = t('companionTitle', { v: companionStatus.version, bm }, lang);
     pill.className = 'pill';
     if (obsBtn) obsBtn.style.display = companionStatus.obsidian_vault ? 'inline-flex' : 'none';
+    if (bfBtn) bfBtn.style.display = 'inline-flex';
   } else {
     pill.textContent = t('standalone', {}, lang);
     pill.className = 'pill warn';
     if (obsBtn) obsBtn.style.display = 'none';
+    if (bfBtn) bfBtn.style.display = 'none';
   }
 }
 
@@ -1337,6 +1352,25 @@ document.getElementById('btnObsidianSync')?.addEventListener('click', async () =
     const d = await r.json();
     toast(d.ok ? t('toastObsDone', { n: d.tabs_exported }, lang) : t('toastObsErr', { err: d.error }, lang));
   } catch (e) {
+    toast(t('toastCompDown', {}, lang));
+  }
+});
+
+document.getElementById('btnBackfillThumbs')?.addEventListener('click', async () => {
+  if (!companionStatus) return;
+  const lang = getLang(settings?.lang);
+  toast(t('toastBackfillStart', {}, lang));
+  try {
+    const base = settings.companionUrl.replace(/\/$/, '');
+    const r = await fetch(`${base}/api/backfill-thumbs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ limit: 120 })
+    });
+    const d = await r.json();
+    toast(t('toastBackfillDone', { n: d.thumbs_added || 0, checked: d.checked || 0 }, lang));
+    await probeCompanion();
+  } catch {
     toast(t('toastCompDown', {}, lang));
   }
 });

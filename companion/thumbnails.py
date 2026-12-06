@@ -25,6 +25,7 @@ import shutil
 import ssl
 import subprocess
 import tempfile
+import threading
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -378,6 +379,57 @@ def get_cached_domain_favicon(domain: str) -> bytes | None:
     except Exception:
         pass
     return None
+
+
+_ENRICH_LOCK = threading.Lock()
+_ENRICH_EXECUTOR: concurrent.futures.ThreadPoolExecutor | None = None
+_INFLIGHT_IDS: set[int] = set()
+
+
+def _enrich_worker(item_id: int, url: str, existing_excerpt: str) -> None:
+    try:
+        fname, exc = fetch_thumb_and_excerpt(url, allow_headless=True)
+        new_exc = exc if len(exc or "") > len(existing_excerpt or "") else ""
+        if fname or new_exc:
+            conn = get_conn()
+            with conn:
+                if fname and new_exc:
+                    conn.execute(
+                        "UPDATE items SET thumb = CASE WHEN COALESCE(thumb, '') = '' THEN ? ELSE thumb END, excerpt = CASE WHEN length(?) > length(COALESCE(excerpt, '')) THEN ? ELSE excerpt END WHERE id = ?",
+                        (fname, new_exc, new_exc, int(item_id)),
+                    )
+                elif fname:
+                    conn.execute(
+                        "UPDATE items SET thumb = CASE WHEN COALESCE(thumb, '') = '' THEN ? ELSE thumb END WHERE id = ?",
+                        (fname, int(item_id)),
+                    )
+                elif new_exc:
+                    conn.execute(
+                        "UPDATE items SET excerpt = CASE WHEN length(?) > length(COALESCE(excerpt, '')) THEN ? ELSE excerpt END WHERE id = ?",
+                        (new_exc, new_exc, int(item_id)),
+                    )
+            conn.close()
+    except Exception:
+        pass
+    finally:
+        with _ENRICH_LOCK:
+            _INFLIGHT_IDS.discard(int(item_id))
+
+
+def queue_enrich_item(item_id: int, url: str, existing_excerpt: str = "") -> bool:
+    """Queues background thumbnail + excerpt enrichment for a newly synced Ghost-Tab without blocking sync_tab."""
+    global _ENRICH_EXECUTOR
+    if not item_id or not url or not url.startswith(("http://", "https://")):
+        return False
+    iid = int(item_id)
+    with _ENRICH_LOCK:
+        if iid in _INFLIGHT_IDS:
+            return False
+        if _ENRICH_EXECUTOR is None:
+            _ENRICH_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="gto-thumb")
+        _INFLIGHT_IDS.add(iid)
+        _ENRICH_EXECUTOR.submit(_enrich_worker, iid, url, existing_excerpt)
+    return True
 
 
 def backfill_ghost_thumbnails(limit: int = 250) -> dict[str, Any]:
