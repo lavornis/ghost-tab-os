@@ -942,6 +942,67 @@
       background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.35);
       padding: 2px 8px; border-radius: 6px; font-size: 11.5px; cursor: pointer;
     }
+    /* Top-Domains Analytics */
+    .dom-toolbar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; margin-bottom: 12px;
+      padding: 10px 12px; border-radius: 12px;
+      background: var(--surface); border: 1px solid var(--border);
+    }
+    .dom-pills { display: flex; gap: 5px; flex-wrap: wrap; }
+    .dom-pill {
+      padding: 5px 10px; border-radius: 999px; font-size: 12.2px; font-weight: 600;
+      background: var(--surface-soft); border: 1px solid var(--border); color: var(--text-2);
+      cursor: pointer; transition: all .12s;
+    }
+    .dom-pill:hover { border-color: var(--accent); color: var(--text); }
+    .dom-pill.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .dom-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+    .dom-filter {
+      min-width: 190px; padding: 6px 10px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--surface-soft); color: var(--text);
+      font-size: 12.5px; outline: none;
+    }
+    .dom-filter:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .dom-summary {
+      font-size: 12.2px; color: var(--muted); margin-bottom: 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .dom-list { display: flex; flex-direction: column; gap: 6px; }
+    .dom-item {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 11px;
+      overflow: hidden; transition: border-color .12s;
+    }
+    .dom-item:hover { border-color: var(--accent); }
+    .dom-row {
+      display: grid; grid-template-columns: 36px 24px minmax(140px, 1.4fr) minmax(90px, 1fr) auto;
+      align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer;
+    }
+    .dom-rank { font-family: var(--mono); font-size: 12px; color: var(--muted); text-align: right; }
+    .dom-fav { width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
+    .dom-main { min-width: 0; }
+    .dom-name { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dom-submeta { font-size: 11.3px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+    .dom-bar-wrap { height: 7px; border-radius: 999px; background: var(--surface-soft); overflow: hidden; }
+    .dom-bar { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), #10b981); min-width: 3px; }
+    .dom-metrics { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .dom-cnt {
+      font-family: var(--mono); font-size: 12.2px; font-weight: 700;
+      padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+    }
+    .dom-share { font-family: var(--mono); font-size: 11.5px; color: var(--muted); width: 44px; text-align: right; }
+    .dom-drill {
+      border-top: 1px solid var(--border); background: var(--surface-soft);
+      padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 5px;
+    }
+    .dom-drill-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 5px 8px; border-radius: 7px; background: var(--surface); border: 1px solid var(--border);
+      cursor: pointer; font-size: 12.2px;
+    }
+    .dom-drill-row:hover { border-color: var(--accent); }
+    .dom-drill-title { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dom-drill-url { color: var(--muted); font-size: 11px; margin-left: 6px; }
     @media (max-width: 960px) {
       .topbar { height: auto; flex-wrap: wrap; padding: 10px 14px; gap: 10px; }
       .top-right { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
@@ -994,6 +1055,9 @@
         </div>
         <div class="sb-item" data-tab="clusters" onclick="switchTab('clusters')">
           <div class="sb-item-left"><span>🗂</span><span data-i18n="navClusters">Nach Domain</span></div>
+        </div>
+        <div class="sb-item" data-tab="analytics" onclick="switchTab('analytics')">
+          <div class="sb-item-left"><span>📊</span><span data-i18n="navAnalytics">Top-Domains</span></div>
         </div>
         <div class="sb-item" data-tab="bookmarks" onclick="switchTab('bookmarks')">
           <div class="sb-item-left"><span>🔖</span><span data-i18n="navBookmarks">Bookmarks</span></div>
@@ -1063,6 +1127,15 @@
         navLive: 'Live in Comet',
         navSessions: 'Snapshots',
         navClusters: 'Nach Domain',
+        navAnalytics: 'Top-Domains',
+        domTitle: '📊 Top-Domains nach Aufrufen',
+        domSub: 'Gruppiert nach Basis-Domain (eTLD+1) aus deinem lokalen Browser-Verlauf',
+        domFilterPh: 'Basis-Domain filtern (z. B. google.de, x.com)…',
+        domSortDesc: '↓ Meiste Aufrufe',
+        domSortAsc: '↑ Wenigste Aufrufe',
+        domEmpty: 'Keine Aufrufe für diesen Zeitraum / Filter gefunden.',
+        domUrlsHint: 'Klick für meiste Unterseiten · Basis-URL direkt öffnen',
+        domLoading: 'Lade Detail-URLs…',
         navBookmarks: 'Bookmarks',
         navBackup: 'Backup & Export',
         navSettings: 'Einstellungen',
@@ -1156,6 +1229,15 @@
         navLive: 'Live in Comet',
         navSessions: 'Snapshots',
         navClusters: 'By Domain',
+        navAnalytics: 'Top Domains',
+        domTitle: '📊 Top Domains by Visits',
+        domSub: 'Grouped by registrable base domain (eTLD+1) from local browser history',
+        domFilterPh: 'Filter base domain (e.g. google.de, x.com)…',
+        domSortDesc: '↓ Most visits',
+        domSortAsc: '↑ Fewest visits',
+        domEmpty: 'No visits found for this time range / filter.',
+        domUrlsHint: 'Click row for top visited URLs',
+        domLoading: 'Loading URLs…',
         navBookmarks: 'Bookmarks',
         navBackup: 'Backup & Export',
         navSettings: 'Settings',
@@ -1283,6 +1365,11 @@
     let checkedIds = new Set();
     let openedIds = new Set();
     let lastCheckedIdx = -1;
+    let domStatsRange = '24h';
+    let domStatsSort = 'desc';
+    let domStatsQuery = '';
+    let domExpandedDomain = '';
+    let domFilterDebounce = null;
 
     function toggleBgOpenMode() {
       bgOpenMode = !bgOpenMode;
@@ -1549,6 +1636,7 @@
       else if (currentTab === 'live') renderLive();
       else if (currentTab === 'sessions') renderSessions();
       else if (currentTab === 'clusters') await renderClusters();
+      else if (currentTab === 'analytics') await renderDomainStats();
       else if (currentTab === 'bookmarks') await renderBookmarkTree();
       else if (currentTab === 'backup') await renderBackupCenter();
       else if (currentTab === 'settings') renderSettings();
@@ -1877,6 +1965,141 @@
           </div>
         </div>
       `).join('')}</div>`;
+    }
+
+    const DOM_RANGES = [
+      ['1h', '1h', '1h'],
+      ['24h', '24h', '24h'],
+      ['day', 'Heute', 'Today'],
+      ['week', 'Woche', 'Week'],
+      ['month', 'Monat', 'Month'],
+      ['quarter', 'Quartal', 'Quarter'],
+      ['year', 'Jahr', 'Year'],
+    ];
+
+    async function renderDomainStats(rowsOnly = false) {
+      document.getElementById('stageTitle').textContent = t('domTitle');
+      document.getElementById('stageSub').textContent = t('domSub');
+
+      if (!rowsOnly || !document.getElementById('domListContainer')) {
+        const pillsHtml = DOM_RANGES.map(([k, de, en]) => `
+          <button class="dom-pill ${domStatsRange === k ? 'active' : ''}" onclick="setDomStatsRange('${k}')">${lang === 'de' ? de : en}</button>
+        `).join('');
+        const sortLabel = domStatsSort === 'asc' ? t('domSortAsc') : t('domSortDesc');
+        document.getElementById('content').innerHTML = `
+          <div class="dom-toolbar">
+            <div class="dom-pills">${pillsHtml}</div>
+            <div class="dom-controls">
+              <input id="domFilterInput" class="dom-filter" type="search" value="${esc(domStatsQuery)}" placeholder="${esc(t('domFilterPh'))}" oninput="setDomStatsQuery(this.value)" />
+              <button id="domSortBtn" class="sm" onclick="toggleDomStatsSort()">${sortLabel}</button>
+            </div>
+          </div>
+          <div class="dom-summary" id="domSummaryLine"></div>
+          <div class="dom-list" id="domListContainer"><div class="empty">Lade…</div></div>
+        `;
+      }
+
+      const qs = new URLSearchParams({
+        range: domStatsRange,
+        sort: domStatsSort,
+        q: domStatsQuery,
+        limit: '250',
+      });
+      const res = await api('/api/domain-stats?' + qs.toString());
+      const items = res.items || [];
+      const sumEl = document.getElementById('domSummaryLine');
+      const listEl = document.getElementById('domListContainer');
+      if (!sumEl || !listEl) return;
+
+      const covFrom = res.coverage_from ? new Date(res.coverage_from * 1000).toLocaleDateString(lang === 'de' ? 'de-DE' : 'en-US') : '–';
+      const covTo = res.coverage_to ? new Date(res.coverage_to * 1000).toLocaleDateString(lang === 'de' ? 'de-DE' : 'en-US') : '–';
+      sumEl.innerHTML = `
+        <span><strong>${(res.total_visits || 0).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US')}</strong> ${lang === 'de' ? 'Aufrufe' : 'visits'} · <strong>${(res.total_domains || 0).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US')}</strong> ${lang === 'de' ? 'Basis-Domains' : 'base domains'} (${esc(res.source || 'History')}: ${covFrom} – ${covTo})</span>
+        <span>${t('domUrlsHint')}</span>
+      `;
+
+      if (!items.length) {
+        listEl.innerHTML = `<div class="empty">${t('domEmpty')}</div>`;
+        return;
+      }
+
+      const maxVisits = Math.max(...items.map(x => x.visits), 1);
+      listEl.innerHTML = items.map((it, idx) => {
+        const barW = Math.max(2, Math.round((it.visits / maxVisits) * 100));
+        const isOpen = domExpandedDomain === it.domain;
+        const hostsText = (it.sample_hosts || []).join(', ');
+        const pageWord = lang === 'de' ? 'Seiten' : 'pages';
+        return `
+          <div class="dom-item">
+            <div class="dom-row" onclick="toggleDomDrill('${jsAttr(it.domain)}')">
+              <span class="dom-rank">#${idx + 1}</span>
+              <img class="dom-fav" src="${favUrl(it.domain)}" onerror="this.style.display='none'" />
+              <div class="dom-main">
+                <div class="dom-name">${esc(it.domain)}</div>
+                <div class="dom-submeta">${it.unique_urls} ${pageWord} · ${hostsText} · ${fmtTime(it.last_visit)}</div>
+              </div>
+              <div class="dom-bar-wrap"><div class="dom-bar" style="width:${barW}%"></div></div>
+              <div class="dom-metrics">
+                <span class="dom-cnt">${it.visits.toLocaleString(lang === 'de' ? 'de-DE' : 'en-US')}×</span>
+                <span class="dom-share">${it.share_pct}%</span>
+              </div>
+            </div>
+            ${isOpen ? `<div class="dom-drill" id="domDrill_${idx}">${t('domLoading')}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      if (domExpandedDomain) {
+        const expIdx = items.findIndex(x => x.domain === domExpandedDomain);
+        if (expIdx >= 0) {
+          await loadDomDrillUrls(domExpandedDomain, `domDrill_${expIdx}`);
+        }
+      }
+    }
+
+    async function loadDomDrillUrls(domain, elId) {
+      const box = document.getElementById(elId);
+      if (!box) return;
+      const ures = await api('/api/domain-stats/urls?' + new URLSearchParams({ domain, range: domStatsRange, limit: '25' }).toString());
+      const rows = ures.items || [];
+      if (!document.getElementById(elId)) return;
+      if (!rows.length) {
+        box.innerHTML = `<div style="font-size:12px;color:var(--muted)">${t('domEmpty')}</div>`;
+        return;
+      }
+      box.innerHTML = rows.map(u => `
+        <div class="dom-drill-row" onclick="openAnalyticsUrl('${jsAttr(u.url)}')" title="${esc(u.url)}">
+          <div class="dom-drill-title">${esc(u.title || u.url)}<span class="dom-drill-url">${esc(u.url)}</span></div>
+          <span class="dom-cnt">${u.visits}×</span>
+        </div>
+      `).join('');
+    }
+
+    function setDomStatsRange(r) {
+      domStatsRange = r;
+      domExpandedDomain = '';
+      renderDomainStats(false);
+    }
+
+    function toggleDomStatsSort() {
+      domStatsSort = domStatsSort === 'desc' ? 'asc' : 'desc';
+      renderDomainStats(false);
+    }
+
+    function setDomStatsQuery(q) {
+      domStatsQuery = q;
+      if (domFilterDebounce) clearTimeout(domFilterDebounce);
+      domFilterDebounce = setTimeout(() => renderDomainStats(true), 120);
+    }
+
+    function toggleDomDrill(domain) {
+      domExpandedDomain = domExpandedDomain === domain ? '' : domain;
+      renderDomainStats(true);
+    }
+
+    function openAnalyticsUrl(url) {
+      if (!/^https?:\/\//i.test(url)) return;
+      window.open(url, '_blank', 'noopener');
     }
 
     async function renderBookmarkTree() {

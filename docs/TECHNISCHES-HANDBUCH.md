@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.7.1` · **Stand:** 07.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.8.0` · **Stand:** 07.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -107,6 +107,8 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `GET` | `/api/bridge/status` | Status & Version für die Chrome-Extension-Bridge |
 | `GET` | `/api/clusters` | Domain-Cluster mit Vorschau-Items |
 | `GET` | `/api/constellation` | Verwandte Tabs desselben Domains/Ordners/Sessions als Konstellation |
+| `GET` | `/api/domain-stats` | API-Endpunkt |
+| `GET` | `/api/domain-stats/urls` | API-Endpunkt |
 | `GET` | `/api/export` | Selektiver/Voll-Export als Netscape HTML, JSON, Markdown, CSV oder TXT |
 | `GET` | `/api/favicon` | Gecachtes 32×32 PNG-Favicon (`domain`) |
 | `GET` | `/api/folder-preview` | Schnell-Vorschau der Links eines Bookmark-Ordners |

@@ -28,6 +28,7 @@ import rebuild_favicons
 import thumbnails
 import vault
 import backup_manager
+import history_stats
 
 UI_PATH = HERE / "ui.html"
 _FAVICON_PNG: bytes | None = None
@@ -421,6 +422,40 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 clusters.append({"domain": dom, "count": r["cnt"], "items": sample})
             conn.close()
             self._send_json({"clusters": clusters})
+            return
+
+        if path == "/api/domain-stats":
+            range_key = (qs.get("range") or ["24h"])[0]
+            sort = (qs.get("sort") or ["desc"])[0]
+            q = (qs.get("q") or [""])[0]
+            try:
+                limit = min(500, max(1, int((qs.get("limit") or ["200"])[0])))
+            except ValueError:
+                limit = 200
+            self._send_json(
+                history_stats.get_domain_stats(
+                    range_key=range_key,
+                    sort=sort,
+                    query=q,
+                    limit=limit,
+                )
+            )
+            return
+
+        if path == "/api/domain-stats/urls":
+            dom = (qs.get("domain") or [""])[0]
+            range_key = (qs.get("range") or ["24h"])[0]
+            try:
+                limit = min(100, max(1, int((qs.get("limit") or ["30"])[0])))
+            except ValueError:
+                limit = 30
+            self._send_json(
+                history_stats.get_domain_urls(
+                    domain=dom,
+                    range_key=range_key,
+                    limit=limit,
+                )
+            )
             return
 
         if path == "/api/backups":

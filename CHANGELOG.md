@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.8.0 (2026-12-07) — Filterbare & sortierbare „📊 Top-Domains“-Analytics + 1-Klick „Auto-Freeze“-Schalter
+- **Neue Ansicht `📊 Top-Domains` im Companion & der Extension (`companion/history_stats.py`, `companion/server.py`, `companion/ui.html`, `extension/*`):**
+  - Filtert Aufrufe lokal nach **7 Zeiträumen** (`1h`, `24h`, `Heute`, `Woche`, `Monat`, `Quartal`, `Jahr`) und nach Suchbegriff (Basis-Domain/Subdomain).
+  - Gruppiert Subdomains automatisch auf die **Basis-Domain (`eTLD+1`)**, z. B. `maps.google.de` → `google.de` oder `mobile.x.com` → `x.com`, sortiert **absteigend** (`↓ Meiste Aufrufe`, Standard) oder per Klick **aufsteigend** (`↑ Wenigste Aufrufe`), inklusive aufklappbarer Detail-URLs.
+  - Sichert Tages-Summen in `domain_visit_archive` (`vault.db`), damit Quartal/Jahr langfristig über Chromiums 90-Tage-Limit hinaus erhalten bleiben; im Standalone-Modus der Extension optional über `chrome.history` (`optional_permissions: ["history"]`).
+- **1-Klick-Schalter `🤖 Auto-Freeze: AN / AUS` (`extension/board.html`, `extension/board.js`, `extension/styles.css`, `extension/i18n.js`):**
+  - Ergänzt die Extension-Sidebar unten links um direktes Umschalten der automatischen Tab-Auslagerung (Stufe 2) mit Live-Synchronisation zur Einstellungs-Checkbox.
+- **Store-Verknüpfung (`extension/manifest.json`, `README.md`, `scripts/sync_docs.py`):**
+  - Hinterlegt `"homepage_url": "https://github.com/lavornis/ghost-tab-os"` fest im Extension-Manifest.
+
 ## v1.7.1 (2026-12-07) — Bulk-JXA Tab Fetch (40+ Windows) & Instant Sidebar Controls
 - **Bulk-JXA statt Einzel-Tab-Schleife (`companion/comet_bridge.py`):**
   - `list_live_tabs()` und `_run_osascript(..., language="JavaScript")` holen alle offenen Comet-Fenster-IDs, aktiven Tab-Indizes, URLs und Titel in 4 Bulk-AppleEvents (~0,17–0,25 s statt 10-s-Timeout bei 40+ Fenstern), inkl. automatischem fensterweisen Fallback bei Sonderfenstern.

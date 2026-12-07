@@ -48,6 +48,338 @@ let companionSearchTimer = null;
 let bgOpenMode = localStorage.getItem('gt_ext_bg_open') !== '0'; // default ON: focus stays in Side Panel / Board
 const openedIds = new Set();
 let currentVisibleGhosts = [];
+let domStatsRange = '24h';
+let domStatsSort = 'desc';
+let domStatsQuery = '';
+let domExpandedDomain = '';
+let domFilterTimer = null;
+
+const TWO_LEVEL_SUFFIXES = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
+  'com.br', 'org.br', 'net.br', 'gov.br',
+  'co.nz', 'org.nz', 'net.nz',
+  'com.cn', 'net.cn', 'org.cn',
+  'co.in', 'org.in', 'net.in',
+  'com.tr', 'org.tr', 'gen.tr',
+  'com.mx', 'org.mx', 'com.tw', 'org.tw',
+  'co.kr', 'or.kr', 'com.sg', 'com.hk', 'co.za', 'com.ar',
+  'co.il', 'com.ua', 'com.pl', 'co.at', 'or.at', 'gv.at', 'ac.at'
+]);
+
+function extractBaseDomain(rawUrl) {
+  if (!rawUrl) return { base: '', host: '' };
+  const low = rawUrl.trim().toLowerCase();
+  if (
+    !low.startsWith('http://') && !low.startsWith('https://')
+  ) return { base: '', host: '' };
+  try {
+    const u = new URL(rawUrl.trim());
+    let host = (u.hostname || '').toLowerCase().replace(/\.$/, '');
+    if (!host) return { base: '', host: '' };
+    if ((host === '127.0.0.1' || host === 'localhost') && u.port === '4884') return { base: '', host: '' };
+    if (host.startsWith('www.') && host.length > 4) host = host.slice(4);
+    if (host === 'localhost' || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return { base: host, host };
+    const parts = host.split('.').filter(Boolean);
+    if (parts.length <= 2) return { base: host, host };
+    const lastTwo = `${parts[parts.length - 2]}.${parts[parts.length - 1]}`;
+    const base = (TWO_LEVEL_SUFFIXES.has(lastTwo) && parts.length >= 3)
+      ? `${parts[parts.length - 3]}.${lastTwo}`
+      : lastTwo;
+    return { base, host };
+  } catch {
+    return { base: '', host: '' };
+  }
+}
+
+function domRangeBounds(rangeKey) {
+  const now = Date.now();
+  if (rangeKey === '1h') return now - 3600 * 1000;
+  if (rangeKey === 'day') {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
+  if (rangeKey === 'week') return now - 7 * 86400 * 1000;
+  if (rangeKey === 'month') return now - 30 * 86400 * 1000;
+  if (rangeKey === 'quarter') return now - 90 * 86400 * 1000;
+  if (rangeKey === 'year') return now - 365 * 86400 * 1000;
+  return now - 24 * 3600 * 1000;
+}
+
+async function computeExtensionDomainStats(rangeKey, sort, query) {
+  const startMs = domRangeBounds(rangeKey);
+  const nowMs = Date.now();
+  const histItems = await chrome.history.search({ text: '', startTime: startMs, endTime: nowMs, maxResults: 1500 });
+  const agg = new Map();
+  let totalVisits = 0;
+  const BATCH = 25;
+
+  for (let i = 0; i < histItems.length; i += BATCH) {
+    const chunk = histItems.slice(i, i + BATCH);
+    const visitsLists = await Promise.all(
+      chunk.map((it) => chrome.history.getVisits({ url: it.url }).catch(() => []))
+    );
+    chunk.forEach((it, idx) => {
+      const { base, host } = extractBaseDomain(it.url);
+      if (!base) return;
+      const inWin = (visitsLists[idx] || []).filter((v) => (v.visitTime || 0) >= startMs && (v.visitTime || 0) <= nowMs);
+      const cnt = inWin.length || ((it.lastVisitTime || 0) >= startMs ? Math.max(1, it.visitCount || 1) : 0);
+      if (!cnt) return;
+      const maxTs = inWin.reduce((m, v) => Math.max(m, v.visitTime || 0), it.lastVisitTime || 0);
+      totalVisits += cnt;
+      let rec = agg.get(base);
+      if (!rec) {
+        rec = { domain: base, visits: 0, urls: new Set(), hosts: new Set(), last_visit: 0 };
+        agg.set(base, rec);
+      }
+      rec.visits += cnt;
+      rec.urls.add(it.url);
+      rec.hosts.add(host);
+      const lvSec = Math.floor(maxTs / 1000);
+      if (lvSec > rec.last_visit) rec.last_visit = lvSec;
+    });
+  }
+
+  const qLow = (query || '').trim().toLowerCase();
+  const items = [];
+  for (const rec of agg.values()) {
+    const hosts = [...rec.hosts].sort((a, b) => (a === rec.domain ? -1 : b === rec.domain ? 1 : a.length - b.length));
+    if (qLow && !rec.domain.includes(qLow) && !hosts.some((h) => h.includes(qLow))) continue;
+    items.push({
+      domain: rec.domain,
+      visits: rec.visits,
+      unique_urls: rec.urls.size,
+      subdomains: rec.hosts.size,
+      sample_hosts: hosts.slice(0, 4),
+      share_pct: totalVisits > 0 ? Math.round((rec.visits / totalVisits) * 1000) / 10 : 0,
+      last_visit: rec.last_visit
+    });
+  }
+  items.sort((a, b) => sort === 'asc' ? (a.visits - b.visits || a.domain.localeCompare(b.domain)) : (b.visits - a.visits || b.last_visit - a.last_visit));
+  return { ok: true, total_visits: totalVisits, total_domains: items.length, items: items.slice(0, 200) };
+}
+
+async function computeExtensionDomainUrls(domain, rangeKey) {
+  const startMs = domRangeBounds(rangeKey);
+  const nowMs = Date.now();
+  const histItems = await chrome.history.search({ text: domain, startTime: startMs, endTime: nowMs, maxResults: 300 });
+  const rows = [];
+  for (const it of histItems) {
+    const { base } = extractBaseDomain(it.url);
+    if (base !== domain) continue;
+    const vs = await chrome.history.getVisits({ url: it.url }).catch(() => []);
+    const cnt = vs.filter((v) => (v.visitTime || 0) >= startMs && (v.visitTime || 0) <= nowMs).length;
+    if (!cnt) continue;
+    rows.push({ url: it.url, title: it.title || it.url, visits: cnt, last_visit: Math.floor((it.lastVisitTime || 0) / 1000) });
+  }
+  rows.sort((a, b) => b.visits - a.visits || b.last_visit - a.last_visit);
+  return rows.slice(0, 25);
+}
+
+const EXT_DOM_RANGES = [
+  ['1h', '1h', '1h'],
+  ['24h', '24h', '24h'],
+  ['day', 'Heute', 'Today'],
+  ['week', 'Woche', 'Week'],
+  ['month', 'Monat', 'Month'],
+  ['quarter', 'Quartal', 'Quarter'],
+  ['year', 'Jahr', 'Year'],
+];
+
+async function renderAnalyticsView(container, lang, rowsOnly = false) {
+  document.getElementById('stageTitle').textContent = t('domTitle', {}, lang);
+  document.getElementById('stageSub').textContent = t('domSub', {}, lang);
+
+  const useComp = !!(companionStatus && settings?.companionUrl);
+  if (!useComp) {
+    const hasPerm = await chrome.permissions?.contains?.({ permissions: ['history'] }).catch(() => !!chrome.history);
+    if (!hasPerm || !chrome.history) {
+      container.innerHTML = '';
+      const box = document.createElement('div');
+      box.className = 'dom-perm-box';
+      const h = document.createElement('strong');
+      h.textContent = t('domPermTitle', {}, lang);
+      const p = document.createElement('div');
+      p.style.cssText = 'font-size:12.5px;color:var(--muted);line-height:1.45';
+      p.textContent = t('domPermDesc', {}, lang);
+      const btn = document.createElement('button');
+      btn.className = 'primary';
+      btn.textContent = t('domPermBtn', {}, lang);
+      btn.addEventListener('click', async () => {
+        const granted = await chrome.permissions.request({ permissions: ['history'] }).catch(() => false);
+        if (granted) renderAnalyticsView(container, lang, false);
+      });
+      box.append(h, p, btn);
+      container.appendChild(box);
+      return;
+    }
+  }
+
+  let listEl = document.getElementById('extDomList');
+  let sumEl = document.getElementById('extDomSummary');
+  if (!rowsOnly || !listEl) {
+    container.innerHTML = '';
+    const tb = document.createElement('div');
+    tb.className = 'dom-toolbar';
+    const pills = document.createElement('div');
+    pills.className = 'dom-pills';
+    for (const [k, de, en] of EXT_DOM_RANGES) {
+      const b = document.createElement('button');
+      b.className = 'dom-pill' + (domStatsRange === k ? ' active' : '');
+      b.textContent = lang === 'de' ? de : en;
+      b.addEventListener('click', () => {
+        domStatsRange = k;
+        domExpandedDomain = '';
+        renderAnalyticsView(container, lang, false);
+      });
+      pills.appendChild(b);
+    }
+    const ctrls = document.createElement('div');
+    ctrls.className = 'dom-controls';
+    const inp = document.createElement('input');
+    inp.className = 'dom-filter';
+    inp.type = 'search';
+    inp.placeholder = t('domFilterPh', {}, lang);
+    inp.value = domStatsQuery;
+    inp.addEventListener('input', () => {
+      domStatsQuery = inp.value;
+      if (domFilterTimer) clearTimeout(domFilterTimer);
+      domFilterTimer = setTimeout(() => renderAnalyticsView(container, lang, true), 140);
+    });
+    const sortBtn = document.createElement('button');
+    sortBtn.className = 'sm';
+    sortBtn.textContent = domStatsSort === 'asc' ? t('domSortAsc', {}, lang) : t('domSortDesc', {}, lang);
+    sortBtn.addEventListener('click', () => {
+      domStatsSort = domStatsSort === 'desc' ? 'asc' : 'desc';
+      renderAnalyticsView(container, lang, false);
+    });
+    ctrls.append(inp, sortBtn);
+    tb.append(pills, ctrls);
+
+    sumEl = document.createElement('div');
+    sumEl.className = 'dom-summary';
+    sumEl.id = 'extDomSummary';
+    listEl = document.createElement('div');
+    listEl.className = 'dom-list';
+    listEl.id = 'extDomList';
+    listEl.innerHTML = '<div class="empty">Lade…</div>';
+    container.append(tb, sumEl, listEl);
+  }
+
+  let data;
+  if (useComp) {
+    const base = settings.companionUrl.replace(/\/$/, '');
+    const qs = new URLSearchParams({ range: domStatsRange, sort: domStatsSort, q: domStatsQuery, limit: '200' });
+    const r = await fetch(`${base}/api/domain-stats?${qs.toString()}`);
+    data = await r.json();
+  } else {
+    data = await computeExtensionDomainStats(domStatsRange, domStatsSort, domStatsQuery);
+  }
+
+  if (!document.getElementById('extDomList')) return;
+  const items = data.items || [];
+  const srcLabel = useComp ? t('domSrcComp', {}, lang) : t('domSrcHist', {}, lang);
+  sumEl.textContent = `${(data.total_visits || 0).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US')} ${lang === 'de' ? 'Aufrufe' : 'visits'} · ${(data.total_domains || 0).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US')} ${lang === 'de' ? 'Basis-Domains' : 'base domains'} · ${srcLabel}`;
+
+  listEl.innerHTML = '';
+  if (!items.length) {
+    const emp = document.createElement('div');
+    emp.className = 'empty';
+    emp.textContent = t('domEmpty', {}, lang);
+    listEl.appendChild(emp);
+    return;
+  }
+
+  const maxV = Math.max(...items.map((x) => x.visits), 1);
+  items.forEach((it, idx) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'dom-item';
+
+    const row = document.createElement('div');
+    row.className = 'dom-row';
+    const rank = document.createElement('span');
+    rank.className = 'dom-rank';
+    rank.textContent = `#${idx + 1}`;
+    const fav = document.createElement('img');
+    fav.className = 'dom-fav';
+    fav.src = useComp ? `${settings.companionUrl.replace(/\/$/, '')}/api/favicon?domain=${encodeURIComponent(it.domain)}` : `https://www.google.com/s2/favicons?sz=32&domain=${encodeURIComponent(it.domain)}`;
+    fav.addEventListener('error', () => { fav.style.display = 'none'; });
+
+    const main = document.createElement('div');
+    main.className = 'dom-main';
+    const dName = document.createElement('div');
+    dName.className = 'dom-name';
+    dName.textContent = it.domain;
+    const dMeta = document.createElement('div');
+    dMeta.className = 'dom-submeta';
+    dMeta.textContent = `${it.unique_urls} ${lang === 'de' ? 'Seiten' : 'pages'} · ${(it.sample_hosts || []).join(', ')}`;
+    main.append(dName, dMeta);
+
+    const barWrap = document.createElement('div');
+    barWrap.className = 'dom-bar-wrap';
+    const bar = document.createElement('div');
+    bar.className = 'dom-bar';
+    bar.style.width = `${Math.max(2, Math.round((it.visits / maxV) * 100))}%`;
+    barWrap.appendChild(bar);
+
+    const metrics = document.createElement('div');
+    metrics.className = 'dom-metrics';
+    const cnt = document.createElement('span');
+    cnt.className = 'dom-cnt';
+    cnt.textContent = `${it.visits.toLocaleString(lang === 'de' ? 'de-DE' : 'en-US')}×`;
+    const share = document.createElement('span');
+    share.className = 'dom-share';
+    share.textContent = `${it.share_pct}%`;
+    metrics.append(cnt, share);
+
+    row.append(rank, fav, main, barWrap, metrics);
+    row.addEventListener('click', () => {
+      domExpandedDomain = domExpandedDomain === it.domain ? '' : it.domain;
+      renderAnalyticsView(container, lang, true);
+    });
+    wrap.appendChild(row);
+
+    if (domExpandedDomain === it.domain) {
+      const drill = document.createElement('div');
+      drill.className = 'dom-drill';
+      drill.textContent = lang === 'de' ? 'Lade Detail-URLs…' : 'Loading URLs…';
+      wrap.appendChild(drill);
+      (async () => {
+        let urows = [];
+        if (useComp) {
+          const base = settings.companionUrl.replace(/\/$/, '');
+          const ur = await fetch(`${base}/api/domain-stats/urls?${new URLSearchParams({ domain: it.domain, range: domStatsRange, limit: '25' }).toString()}`);
+          urows = (await ur.json()).items || [];
+        } else {
+          urows = await computeExtensionDomainUrls(it.domain, domStatsRange);
+        }
+        drill.innerHTML = '';
+        if (!urows.length) {
+          drill.textContent = t('domEmpty', {}, lang);
+          return;
+        }
+        for (const u of urows) {
+          const dr = document.createElement('div');
+          dr.className = 'dom-drill-row';
+          dr.title = u.url;
+          const dt = document.createElement('div');
+          dt.className = 'dom-drill-title';
+          dt.textContent = u.title || u.url;
+          const dc = document.createElement('span');
+          dc.className = 'dom-cnt';
+          dc.textContent = `${u.visits}×`;
+          dr.append(dt, dc);
+          dr.addEventListener('click', () => chrome.tabs.create({ url: u.url }));
+          drill.appendChild(dr);
+        }
+      })();
+    }
+
+    listEl.appendChild(wrap);
+  });
+}
 
 async function probeCompanion() {
   if (!settings?.companionEnabled || !settings?.companionUrl) {
@@ -201,6 +533,16 @@ async function refreshAll() {
   probeCompanion();
 }
 
+function updateAutoFreezeBtn() {
+  const btn = document.getElementById('btnAutoFreeze');
+  if (!btn || !settings) return;
+  const lang = getLang(settings.lang);
+  const on = !!settings.autoFreezeEnabled;
+  const min = Number(settings.autoFreezeMinutes) || 45;
+  btn.textContent = on ? t('autoFreezeOn', { min }, lang) : t('autoFreezeOff', {}, lang);
+  btn.classList.toggle('is-on', on);
+}
+
 function renderSidebar() {
   const lang = getLang(settings?.lang);
   const pill = document.getElementById('livePill');
@@ -216,6 +558,7 @@ function renderSidebar() {
   document.querySelectorAll('.sb-item[data-tab]').forEach((el) => {
     el.classList.toggle('active', el.dataset.tab === currentTab && !filter.tag && !filter.workspaceId);
   });
+  updateAutoFreezeBtn();
 
   // Workspaces drop targets
   const wsBox = document.getElementById('sbWorkspaces');
@@ -1155,6 +1498,11 @@ function renderMain() {
     return;
   }
 
+  if (currentTab === 'analytics') {
+    renderAnalyticsView(container, lang, false);
+    return;
+  }
+
   if (currentTab === 'settings') {
     document.getElementById('stageTitle').textContent = t('setTitle', {}, lang);
     document.getElementById('stageSub').textContent = t('setSub', {}, lang);
@@ -1404,6 +1752,28 @@ document.getElementById('btnNewWs').addEventListener('click', async () => {
     await putWorkspace({ id: makeId('ws'), name: name.trim(), tabCount: 0, createdAt: Date.now() });
     toast(t('toastNewWs', { name: name.trim() }, lang));
     refreshAll();
+  }
+});
+
+document.getElementById('btnAutoFreeze')?.addEventListener('click', async () => {
+  if (!settings) return;
+  const lang = getLang(settings.lang);
+  const prev = !!settings.autoFreezeEnabled;
+  const next = !prev;
+  const min = Number(settings.autoFreezeMinutes) || 45;
+  settings.autoFreezeEnabled = next;
+  updateAutoFreezeBtn();
+  const sFreeze = document.getElementById('sFreeze');
+  if (sFreeze) sFreeze.checked = next;
+  toast(next ? t('toastAutoFreezeOn', { min }, lang) : t('toastAutoFreezeOff', {}, lang));
+  try {
+    settings = await saveSettings({ autoFreezeEnabled: next });
+    updateAutoFreezeBtn();
+  } catch {
+    settings.autoFreezeEnabled = prev;
+    updateAutoFreezeBtn();
+    if (sFreeze) sFreeze.checked = prev;
+    toast('❌ Error saving setting');
   }
 });
 
