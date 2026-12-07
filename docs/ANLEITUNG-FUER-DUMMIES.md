@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Die Anleitung für Dummies 👻⚡
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.8.0` · **Stand:** 07.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.9.0` · **Stand:** 07.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 > **Für wen ist diese Anleitung?**  
@@ -41,8 +41,8 @@ Nur nötig, wenn du zusätzlich willst:
 ### Aktuelle Downloads
 <!-- AUTO:DOWNLOAD_LINKS:START -->
 - **Chrome Web Store (1-Klick-Installation für Chrome / Comet / Brave / Edge):** [Im Chrome Web Store installieren](https://chromewebstore.google.com/detail/pnhcdbbkpgjloekhmadcnpljadglbgnb)
-- **Chrome / Comet / Brave / Edge Extension (ZIP):** [`ghost-tab-os-extension-v1.8.0.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
-- **Firefox Extension (AMO / Developer Edition / Unpacked):** [`ghost-tab-os-firefox-v1.8.0.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
+- **Chrome / Comet / Brave / Edge Extension (ZIP):** [`ghost-tab-os-extension-v1.9.0.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
+- **Firefox Extension (AMO / Developer Edition / Unpacked):** [`ghost-tab-os-firefox-v1.9.0.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
 - **macOS Companion (Apple Silicon & Intel):** [`ghost-tab-companion-macos-arm64`](https://github.com/lavornis/ghost-tab-os/releases/latest) / `macos-x64`
 - **Windows Companion (64-bit):** [`ghost-tab-companion-windows-x64.exe`](https://github.com/lavornis/ghost-tab-os/releases/latest)
 - **Linux Companion (64-bit / ARM64):** [`ghost-tab-companion-linux-x64`](https://github.com/lavornis/ghost-tab-os/releases/latest)

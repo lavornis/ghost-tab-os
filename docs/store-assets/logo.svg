@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#1D4ED8"/>
+  <!-- Geometric Ghost-Tab silhouette -->
+  <path d="M27 56 C27 33 43 22 64 22 C85 22 101 33 101 56 V96 C101 102 94 105 89 100 L80 91 C77 88 73 88 70 91 L64 97 L58 91 C55 88 51 88 48 91 L39 100 C34 105 27 102 27 96 Z" fill="#FFFFFF"/>
+  <!-- High-contrast pill eyes -->
+  <rect x="43" y="47" width="14" height="21" rx="7" fill="#1D4ED8"/>
+  <rect x="71" y="47" width="14" height="21" rx="7" fill="#1D4ED8"/>
+  <!-- Crisp emerald active/zero-RAM badge corner -->
+  <circle cx="98" cy="29" r="13" fill="#10B981" stroke="#1D4ED8" stroke-width="5"/>
+</svg>

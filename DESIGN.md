@@ -4,19 +4,20 @@
 
 ---
 
-## 1. Brand Identity & Logo (`5C` — Abendgold, Amethyst & Seiden-Koralle)
+## 1. Brand Identity & Logo („Phantom Cut“ — Kobalt, Reinweiß & Smaragd-Mint)
 
-Ghost-Tab OS symbolizes **weightless relief**: lifting heavy browser-tab clutter off the computer's RAM so the user can breathe and work freely.
+Ghost-Tab OS combines **high-visibility clarity** with **weightless zero-RAM relief** — engineered in pure vector geometry so the mark remains razor-sharp down to `16×16 px` browser toolbars.
 
-- **Iconic Motif:** Stylized sculpted hot-air balloon lifting a clean frosted-glass browser tab above soft clouds.
-- **5C Brand Accent Palette:**
-  - Deep Velvet Indigo: `#312E81`
-  - Royal Amethyst: `#6D28D9`
-  - Silk Rose / Coral: `#DB2777`
-  - Antique Champagne Gold: `#FDE68A` / `#D97706`
-  - Silk Cream White: `#FFFBEB` / `#FFFFFF`
-- **Squircle Geometry:** Rounded square with corner radius **22.5 %** of side length, rendered with **4× supersampling** for silky edges at every resolution.
+- **Iconic Motif:** Bold geometric Ghost-Tab silhouette in pure white (`#FFFFFF`) with crisp pill eyes (`13 px` equivalent — sharp even at `16 px`), topped by an Emerald-Mint (`#10B981`) zero-RAM status dot on a high-contrast Cobalt (`#1D4ED8`) squircle.
+- **Phantom Cut Brand Palette:**
+  - Cobalt Primary: `#1D4ED8` (Dark Mode Accent: `#3B82F6`)
+  - Pure Crisp White: `#FFFFFF`
+  - Emerald Mint Status: `#10B981`
+  - Light Surface Tint: `#F5F7FC`
+  - Deep Midnight Navy: `#090F1D`
+- **Squircle Geometry:** Rounded square (`4..124` on `128×128` grid, `rx="28"` ≈ `22 %`), pure SVG paths (`docs/store-assets/logo.svg`) with zero micro-details or blurry gradients.
 - **Canonical Logo Assets:**
+  - Vector Master SVG: `docs/store-assets/logo.svg`
   - Master Squircle (`1024×1024` RGBA): `docs/store-assets/logo-1024x1024.png`
   - Chrome Web Store Händlersymbol (`128×128` RGBA, `104×104` centered + soft shadow): `docs/store-assets/store-icon-128x128.png`
   - Chrome Web Store Small Promo Tile (`440×280` 24-bit RGB, zero alpha): `docs/store-assets/store-promo-440x280.png`
@@ -32,17 +33,17 @@ Both `extension/styles.css` and `companion/ui.html` share the exact same **Light
 ### Light Mode (Default — crisp, airy macOS feel)
 | Token | Value | Role |
 |---|---|---|
-| `--bg` | `#f3f5f9` | Canvas / app background |
+| `--bg` | `#f5f7fc` | Canvas / app background |
 | `--surface` | `#ffffff` | Cards, topbar, sidebar, modals |
 | `--surface-soft` | `#f8fafc` | Browser tab strips, inset headers |
-| `--hover` | `#eff4fb` | Interactive hover surface |
-| `--border` | `#e2e8f0` | Hairline borders & card frames |
-| `--border-strong` | `#cbd5e1` | Focused inputs & active separators |
+| `--hover` | `#eef3fb` | Interactive hover surface |
+| `--border` | `#dce4f2` | Hairline borders & card frames |
+| `--border-strong` | `#c4d2e8` | Focused inputs & active separators |
 | `--text` | `#0f172a` | Primary headings & body text |
 | `--text-2` | `#475569` | Secondary labels |
-| `--muted` | `#64748b` | Counts, metadata, hints |
-| `--accent` | `#2563eb` | Primary CTA, active nav (`--accent-soft: #eff6ff`) |
-| `--emerald` | `#059669` | Healthy RAM status & success (`--emerald-soft: #ecfdf5`) |
+| `--muted` | `#5b6b82` | Counts, metadata, hints |
+| `--accent` | `#1d4ed8` | Primary CTA, active nav (`--accent-soft: #e8efff`) |
+| `--emerald` | `#10b981` | Healthy RAM status & success (`--emerald-soft: #dcfce7`) |
 | `--purple` | `#7c3aed` | Constellations & sessions (`--purple-soft: #f5f3ff`) |
 | `--amber` | `#d97706` | Warnings & pre-restore snapshots (`--amber-soft: #fffbeb`) |
 | `--danger` | `#dc2626` | Destructive actions & alerts (`--danger-soft: #fef2f2`) |
@@ -50,14 +51,14 @@ Both `extension/styles.css` and `companion/ui.html` share the exact same **Light
 ### Dark Mode (`[data-theme="dark"]`)
 | Token | Value | Role |
 |---|---|---|
-| `--bg` | `#0f141e` | Deep navy canvas |
-| `--surface` | `#171e2c` | Elevated card & sidebar surface |
-| `--surface-soft` | `#1d2638` | Inset header / tab strip |
-| `--hover` | `#243046` | Hover state |
-| `--border` | `#2a364d` | Subtle dark border (`--border-strong: #3c4d6b`) |
-| `--text` | `#eef2f8` | Primary text (`--text-2: #b4c0d4`, `--muted: #8b9bb4`) |
-| `--accent` | `#60a5fa` | Primary accent (`--accent-soft: rgba(96,165,250,0.14)`) |
-| `--emerald` | `#34d399` | Success & healthy telemetry |
+| `--bg` | `#090f1d` | Deep midnight navy canvas |
+| `--surface` | `#111a2e` | Elevated card & sidebar surface |
+| `--surface-soft` | `#17233b` | Inset header / tab strip |
+| `--hover` | `#1e2d4a` | Hover state |
+| `--border` | `#21304e` | Subtle dark border (`--border-strong: #32466d`) |
+| `--text` | `#f8fafc` | Primary text (`--text-2: #cbd5e1`, `--muted: #93a3bc`) |
+| `--accent` | `#3b82f6` | Primary accent (`--accent-soft: rgba(59,130,246,0.16)`) |
+| `--emerald` | `#10b981` | Success & healthy telemetry |
 | `--purple` | `#a78bfa` | Brand & constellation highlight |
 | `--amber` | `#fbbf24` | Attention / notice |
 | `--danger` | `#f87171` | Destructive action |
@@ -75,7 +76,7 @@ Both `extension/styles.css` and `companion/ui.html` share the exact same **Light
 
 ## 4. Layout Architecture & Interaction Invariants
 
-1. **Topbar (`58px` fixed):** Left brand lockup (`28×28` / `26×26` 5C logo image + `Ghost-Tab OS`) → instant FTS5 search bar (`⌘K`) → live RAM/Tab pill → `❄️ Freeze Inactive` → `Cards | List` segmented control → `DE`/`EN` language toggle → `🌙`/`☀️` theme toggle.
+1. **Topbar (`58px` fixed):** Left brand lockup (`28×28` / `26×26` Phantom Cut logo image + `Ghost-Tab OS`) → instant FTS5 search bar (`⌘K`) → live RAM/Tab pill → `❄️ Freeze Inactive` → `Cards | List` segmented control → `DE`/`EN` language toggle → `🌙`/`☀️` theme toggle.
 2. **Sidebar (`248px` fixed):** Primary navigation (`Ghost-Tabs`, `Live in Comet`, `Sessions`, `By Domain`, `Bookmarks`, `Backup & Export`, `Settings`), dynamic top `#topics` and top domains with cached 16/32 px favicons, pinned footer actions (`Snapshot all tabs`, `Fetch thumbnails`, `Auto-Reaper` toggle).
 3. **Window Constellations:** Related tabs parked from the same window/group render with a macOS-style browser tab strip and a `Browser Window ↔ All Thumbnails` toggle. Hovering any tab previews its local WebP/JPEG thumbnail without opening a live tab.
 4. **Bookmark Folder Precision Trigger:** Hover previews only open on intentional hover over the small `🪟` action icon (~220 ms delay), keeping the full folder tile calm for clicking and URL drag-and-drop.

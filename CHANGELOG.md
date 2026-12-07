@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.9.0 (2026-12-07) — „Phantom Cut“ Brand & Corporate Design Overhaul
+- **Neues Vektor-Logo „Phantom Cut“ (`docs/store-assets/logo.svg`, `extension/icons/icon{16,32,48,128}.png`, `companion/logo.png`):**
+  - Rein geometrische Vektor-Marke (Kobalt `#1D4ED8` Squircle, kontraststarkes weißes Ghost-Tab-Symbol mit klaren Pill-Augen und Smaragd-Mint-Punkt `#10B981`) — messerscharf skaliert von `1024×1024 px` bis `16×16 px` Browser-Toolbar.
+  - Aktualisierte Chrome-Web-Store-Assets (`store-icon-128x128.png` und `store-promo-440x280.png` 24-Bit RGB).
+- **Einheitliche Phantom-Cut-Farbtokens (`extension/styles.css`, `extension/popup.html`, `companion/ui.html`, `DESIGN.md`):**
+  - Durchgängiges Kobalt (`#1D4ED8` / `#3B82F6`), Smaragd-Mint (`#10B981`), kühles Hellgrau-Blau (`#F5F7FC`) im Light-Mode und tiefes Midnight-Navy (`#090F1D`) im Dark-Mode.
+
 ## v1.8.0 (2026-12-07) — Filterbare & sortierbare „📊 Top-Domains“-Analytics + 1-Klick „Auto-Freeze“-Schalter
 - **Neue Ansicht `📊 Top-Domains` im Companion & der Extension (`companion/history_stats.py`, `companion/server.py`, `companion/ui.html`, `extension/*`):**
   - Filtert Aufrufe lokal nach **7 Zeiträumen** (`1h`, `24h`, `Heute`, `Woche`, `Monat`, `Quartal`, `Jahr`) und nach Suchbegriff (Basis-Domain/Subdomain).
