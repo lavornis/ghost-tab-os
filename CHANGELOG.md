@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.7.1 (2026-12-07) — Bulk-JXA Tab Fetch (40+ Windows) & Instant Sidebar Controls
+- **Bulk-JXA statt Einzel-Tab-Schleife (`companion/comet_bridge.py`):**
+  - `list_live_tabs()` und `_run_osascript(..., language="JavaScript")` holen alle offenen Comet-Fenster-IDs, aktiven Tab-Indizes, URLs und Titel in 4 Bulk-AppleEvents (~0,17–0,25 s statt 10-s-Timeout bei 40+ Fenstern), inkl. automatischem fensterweisen Fallback bei Sonderfenstern.
+- **Sofortiges Klick-Feedback & einheitliche „Snapshots“-Benennung (`companion/ui.html`):**
+  - `📸 Snapshot alle Tabs` (`#snapshotAllBtn`), `🖼️ Vorschaubilder laden` (`#backfillThumbsBtn`) und `🤖 Auto-Reaper` (`#reaperBtn`) reagieren nun ohne Wartezeit direkt beim Klick (`.is-busy`, Live-Fortschritt im Button, `.is-done`-Bestätigung bzw. optimistisches Umschalten mit Fehler-Rollback).
+  - Durchgängige Umbenennung von „Sessions“ / „Stapel“ auf **Snapshots** in Sidebar, Ghost-Tabs-Streifen und Bestätigungsdialogen.
+
 ## v1.7.0 (2026-12-06) — Full Firefox MV3 Compatibility & Native Messaging Support
 - **Firefox Extension Builder (`scripts/build_firefox.py`):**
   - Generiert aus demselben `extension/`-Codebasis ohne Code-Duplikation ein vollwertiges Firefox-MV3-Paket (`browser_specific_settings.gecko` mit ID `ghost-tab-os@lavornis.dev`, `strict_min_version: "121.0"`, `background.scripts`, `sidebar_action` statt `side_panel`, Bereinigung Chromium-spezifischer Berechtigungen wie `sidePanel`/`tabGroups`).

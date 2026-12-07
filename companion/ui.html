@@ -270,7 +270,15 @@
       flex-direction: column;
       gap: 6px;
     }
-    .sb-footer button { width: 100%; justify-content: flex-start; }
+    .sb-footer button {
+      width: 100%;
+      justify-content: flex-start;
+      transition: transform .08s ease, background .15s ease, border-color .15s ease, opacity .15s ease;
+    }
+    .sb-footer button:active:not(:disabled) { transform: scale(0.985); }
+    .sb-footer button.is-busy { opacity: 0.75; cursor: progress; }
+    .sb-footer button.is-on { border-color: var(--accent); color: var(--accent); background: rgba(37,99,235,0.08); font-weight: 600; }
+    .sb-footer button.is-done { border-color: #16a34a; color: #15803d; background: rgba(22,163,74,0.08); }
 
     /* Main Content Stage */
     .stage {
@@ -981,7 +989,7 @@
           <span class="sb-count" id="cnt-live">0</span>
         </div>
         <div class="sb-item" data-tab="sessions" onclick="switchTab('sessions')">
-          <div class="sb-item-left"><span>📦</span><span data-i18n="navSessions">Sessions</span></div>
+          <div class="sb-item-left"><span>📦</span><span data-i18n="navSessions">Snapshots</span></div>
           <span class="sb-count" id="cnt-sessions">0</span>
         </div>
         <div class="sb-item" data-tab="clusters" onclick="switchTab('clusters')">
@@ -1010,8 +1018,8 @@
       </div>
 
       <div class="sb-footer">
-        <button data-i18n="btnSnapshotAll" onclick="snapshotAll()">📸 Snapshot alle Tabs</button>
-        <button data-i18n="btnBackfillThumbs" onclick="backfillThumbs()">🖼️ Vorschaubilder laden</button>
+        <button id="snapshotAllBtn" data-i18n="btnSnapshotAll" onclick="snapshotAll()">📸 Snapshot alle Tabs</button>
+        <button id="backfillThumbsBtn" data-i18n="btnBackfillThumbs" onclick="backfillThumbs()">🖼️ Vorschaubilder laden</button>
         <button id="reaperBtn" onclick="toggleReaper()">🤖 Auto-Reaper: AUS</button>
       </div>
     </aside>
@@ -1053,7 +1061,7 @@
         navViews: 'Ansichten',
         navGhost: 'Ghost-Tabs',
         navLive: 'Live in Comet',
-        navSessions: 'Sessions',
+        navSessions: 'Snapshots',
         navClusters: 'Nach Domain',
         navBookmarks: 'Bookmarks',
         navBackup: 'Backup & Export',
@@ -1146,7 +1154,7 @@
         navViews: 'Views',
         navGhost: 'Ghost Tabs',
         navLive: 'Live in Comet',
-        navSessions: 'Sessions',
+        navSessions: 'Snapshots',
         navClusters: 'By Domain',
         navBookmarks: 'Bookmarks',
         navBackup: 'Backup & Export',
@@ -1463,7 +1471,10 @@
       });
 
       const rb = document.getElementById('reaperBtn');
-      rb.textContent = cfg.auto_reaper_enabled ? t('reaperOn', { min: cfg.idle_minutes }) : t('reaperOff');
+      if (!rb.classList.contains('is-busy')) {
+        rb.textContent = cfg.auto_reaper_enabled ? t('reaperOn', { min: cfg.idle_minutes }) : t('reaperOff');
+        rb.classList.toggle('is-on', !!cfg.auto_reaper_enabled);
+      }
 
       // Sidebar Tags
       document.getElementById('sbTags').innerHTML = (s.top_tags || []).map(x => `
@@ -1549,8 +1560,8 @@
       return `
         <div class="batch-section">
           <div class="batch-head">
-            <span>📦 Zuletzt geparkte Stapel (1 Klick zum Überschauen oder Zurückholen)</span>
-            ${activeFilter.folder ? `<button class="sm" onclick="switchTab('ghost')">Alle Stapel anzeigen</button>` : ''}
+            <span>📸 Zuletzt gesicherte Snapshots (1 Klick zum Überschauen oder Zurückholen)</span>
+            ${activeFilter.folder ? `<button class="sm" onclick="switchTab('ghost')">Alle Snapshots anzeigen</button>` : ''}
           </div>
           <div class="batch-strip">
             ${batches.map((b, bIdx) => {
@@ -1577,7 +1588,7 @@
                   </div>
                   <div class="batch-acts" onclick="event.stopPropagation()">
                     <button class="sm" onclick="openConstellationModal({folder:${JSON.stringify(b.folder).replace(/"/g, '&quot;')}, session_id:${JSON.stringify(b.session_id || '').replace(/"/g, '&quot;')}})" title="Alle ${b.count} Tabs als Browser-Fenster-Konstellation ansehen">🪟 Vorschau</button>
-                    <button class="sm ${isAct ? 'primary' : ''}" onclick="restoreBatchByIndex(${bIdx})" title="Alle Tabs dieses Stapels in Comet wiederherstellen">↩ Öffnen</button>
+                    <button class="sm ${isAct ? 'primary' : ''}" onclick="restoreBatchByIndex(${bIdx})" title="Alle Tabs dieses Snapshots in Comet wiederherstellen">↩ Öffnen</button>
                   </div>
                 </div>
               `;
@@ -1731,8 +1742,8 @@
 
     async function renderGhostTabs() {
       const label = activeFilter.folder
-        ? `Stapel: ${activeFilter.folder}`
-        : (activeFilter.tag ? `#${activeFilter.tag}` : (activeFilter.domain || (activeFilter.session_id ? 'Session-Ansicht' : 'Alle geparkten Tabs & letzte Stapel')));
+        ? `Snapshot: ${activeFilter.folder}`
+        : (activeFilter.tag ? `#${activeFilter.tag}` : (activeFilter.domain || (activeFilter.session_id ? 'Snapshot-Ansicht' : 'Alle geparkten Tabs & letzte Snapshots')));
       document.getElementById('stageTitle').textContent = `👻 Ghost-Tabs`;
       document.getElementById('stageSub').textContent = label;
       if (activeFilter.tag || activeFilter.domain || activeFilter.session_id || activeFilter.folder) {
@@ -1810,11 +1821,11 @@
     }
 
     function renderSessions() {
-      document.getElementById('stageTitle').textContent = `📦 Gespeicherte Sessions`;
-      document.getElementById('stageSub').textContent = 'Jede Session ist ein eingefrorenes Fenster — 1 Klick für Context-Swap';
+      document.getElementById('stageTitle').textContent = `📦 Gespeicherte Snapshots`;
+      document.getElementById('stageSub').textContent = 'Jeder Snapshot ist ein gesichertes Fenster — 1 Klick für Vorschau oder Context-Swap';
       const sessions = overview.stats.sessions || [];
       if (!sessions.length) {
-        document.getElementById('content').innerHTML = '<div class="empty">Noch keine Sessions gespeichert.</div>';
+        document.getElementById('content').innerHTML = '<div class="empty">Noch keine Snapshots gespeichert.</div>';
         return;
       }
       document.getElementById('content').innerHTML = `<div class="win-grid">${sessions.map(s => `
@@ -2806,7 +2817,7 @@
       const b = batches[bIdx];
       if (!b || !b.ids || !b.ids.length) return;
       const ids = b.ids.slice(0, 40);
-      if (ids.length > 10 && !confirm(`Stapel „${b.folder}“ mit ${ids.length} Tabs in Comet wiederherstellen?`)) return;
+      if (ids.length > 10 && !confirm(`Snapshot „${b.folder}“ mit ${ids.length} Tabs in Comet wiederherstellen?`)) return;
       const r = await api('/api/thaw-batch', { ids, new_window: newWindow, background: !newWindow && bgOpenMode, pop_from_ghost: true });
       if (r.ok) {
         toast(`↩ ${r.opened} Tabs aus „${b.folder}“ wieder geöffnet`);
@@ -2833,11 +2844,44 @@
       await api('/api/item-action', { id, action });
       refreshAll();
     }
+    let snapshotResetTimer = null;
     async function snapshotAll() {
-      toast('Erstelle Snapshot...');
-      const r = await api('/api/snapshot-all', {});
-      toast(`📸 ${r.saved} Tabs aus ${r.windows} Fenstern gesichert`);
-      refreshAll();
+      const btn = document.getElementById('snapshotAllBtn');
+      if (btn?.classList.contains('is-busy')) return;
+      if (snapshotResetTimer) { clearTimeout(snapshotResetTimer); snapshotResetTimer = null; }
+      if (btn) {
+        btn.classList.remove('is-done');
+        btn.classList.add('is-busy');
+        btn.disabled = true;
+        btn.textContent = lang === 'de' ? '⏳ Erstelle Snapshot…' : '⏳ Creating snapshot…';
+      }
+      toast(lang === 'de' ? '📸 Erstelle Snapshot…' : '📸 Creating snapshot…');
+      try {
+        const r = await api('/api/snapshot-all', {});
+        toast(
+          lang === 'de'
+            ? `📸 ${r.saved} Tabs aus ${r.windows} Fenstern gesichert`
+            : `📸 Saved ${r.saved} tabs from ${r.windows} windows`
+        );
+        if (btn) {
+          btn.classList.add('is-done');
+          btn.textContent = lang === 'de' ? `✅ ${r.saved} Tabs gesichert` : `✅ ${r.saved} tabs saved`;
+          snapshotResetTimer = setTimeout(() => {
+            btn.classList.remove('is-done');
+            btn.textContent = t('btnSnapshotAll');
+            snapshotResetTimer = null;
+          }, 2200);
+        }
+        refreshAll(false);
+      } catch (err) {
+        toast(lang === 'de' ? '❌ Snapshot fehlgeschlagen' : '❌ Snapshot failed');
+        if (btn) btn.textContent = t('btnSnapshotAll');
+      } finally {
+        if (btn) {
+          btn.classList.remove('is-busy');
+          btn.disabled = false;
+        }
+      }
     }
     async function freezeInactive() {
       if (!confirm('Alle Comet-Fenster außer Fenster 1 jetzt einfrieren und schließen?')) return;
@@ -2861,10 +2905,37 @@
       refreshAll();
     }
     async function toggleReaper() {
-      const next = !overview.config.auto_reaper_enabled;
-      await api('/api/config', { auto_reaper_enabled: next });
+      const rb = document.getElementById('reaperBtn');
+      if (!overview?.config || rb?.classList.contains('is-busy')) return;
+      const prev = !!overview.config.auto_reaper_enabled;
+      const next = !prev;
+      const min = overview.config.idle_minutes;
+      overview.config.auto_reaper_enabled = next;
+      if (rb) {
+        rb.textContent = next ? t('reaperOn', { min }) : t('reaperOff');
+        rb.classList.toggle('is-on', next);
+        rb.classList.add('is-busy');
+        rb.disabled = true;
+      }
       toast(next ? '🤖 Auto-Reaper aktiviert' : '⏸ Auto-Reaper pausiert');
-      refreshAll();
+      let ok = false;
+      try {
+        await api('/api/config', { auto_reaper_enabled: next });
+        ok = true;
+      } catch (err) {
+        overview.config.auto_reaper_enabled = prev;
+        if (rb) {
+          rb.textContent = prev ? t('reaperOn', { min }) : t('reaperOff');
+          rb.classList.toggle('is-on', prev);
+        }
+        toast(lang === 'de' ? '❌ Auto-Reaper-Umstellung fehlgeschlagen' : '❌ Failed to toggle Auto-Reaper');
+      } finally {
+        if (rb) {
+          rb.classList.remove('is-busy');
+          rb.disabled = false;
+        }
+      }
+      if (ok) refreshAll(false);
     }
     async function saveSettings() {
       const idle = parseInt(document.getElementById('cfgIdle').value, 10) || 60;
@@ -2883,14 +2954,53 @@
       refreshAll();
     }
     let backfillPollTimer = null;
+    let backfillResetTimer = null;
     async function backfillThumbs() {
+      const btn = document.getElementById('backfillThumbsBtn');
+      if (btn?.classList.contains('is-busy')) return;
+      if (backfillResetTimer) { clearTimeout(backfillResetTimer); backfillResetTimer = null; }
+      if (btn) {
+        btn.classList.remove('is-done');
+        btn.classList.add('is-busy');
+        btn.disabled = true;
+        btn.textContent = lang === 'de' ? '⏳ Starte Vorschaubilder…' : '⏳ Starting thumbnails…';
+      }
       toast(lang === 'de' ? '🖼️ Lade fehlende Vorschaubilder im Hintergrund…' : '🖼️ Fetching missing thumbnails in background…');
-      await api('/api/backfill-thumbs', { limit: 250, async: true });
+      try {
+        await api('/api/backfill-thumbs', { limit: 250, async: true });
+      } catch (err) {
+        if (btn) {
+          btn.classList.remove('is-busy');
+          btn.disabled = false;
+          btn.textContent = t('btnBackfillThumbs');
+        }
+        toast(lang === 'de' ? '❌ Vorschaubilder-Start fehlgeschlagen' : '❌ Failed to start thumbnails');
+        return;
+      }
       if (backfillPollTimer) clearInterval(backfillPollTimer);
       let lastAdded = 0;
+      const finishBtn = (doneText) => {
+        if (!btn) return;
+        btn.classList.remove('is-busy');
+        btn.disabled = false;
+        if (doneText) {
+          btn.classList.add('is-done');
+          btn.textContent = doneText;
+          backfillResetTimer = setTimeout(() => {
+            btn.classList.remove('is-done');
+            btn.textContent = t('btnBackfillThumbs');
+            backfillResetTimer = null;
+          }, 2200);
+        } else {
+          btn.textContent = t('btnBackfillThumbs');
+        }
+      };
       backfillPollTimer = setInterval(async () => {
         try {
           const st = await api('/api/backfill-status');
+          if (btn && st.running) {
+            btn.textContent = `⏳ ${st.checked || 0}/${st.total || '?'} (+${st.thumbs_added || 0})`;
+          }
           if ((st.thumbs_added || 0) > lastAdded) {
             lastAdded = st.thumbs_added;
             toast(
@@ -2903,6 +3013,7 @@
           if (!st.running) {
             clearInterval(backfillPollTimer);
             backfillPollTimer = null;
+            finishBtn(lang === 'de' ? `✅ +${st.thumbs_added || 0} Bilder` : `✅ +${st.thumbs_added || 0} thumbs`);
             toast(
               lang === 'de'
                 ? `🖼️ Fertig: +${st.thumbs_added || 0} neue Vorschaubilder geladen (${st.checked || 0} geprüft)`
@@ -2913,6 +3024,7 @@
         } catch {
           clearInterval(backfillPollTimer);
           backfillPollTimer = null;
+          finishBtn(null);
         }
       }, 2200);
     }

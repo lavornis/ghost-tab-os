@@ -41,8 +41,16 @@ _enrich_started = False
 _enrich_lock = threading.Lock()
 
 
-def _run_osascript(script: str, args: list[str] | None = None, timeout: float = 8.0) -> str:
-    cmd = ["osascript", "-e", script]
+def _run_osascript(
+    script: str,
+    args: list[str] | None = None,
+    timeout: float = 8.0,
+    language: str | None = None,
+) -> str:
+    cmd = ["osascript"]
+    if language:
+        cmd.extend(["-l", language])
+    cmd.extend(["-e", script])
     if args:
         cmd.append("--")
         cmd.extend(args)
@@ -102,93 +110,82 @@ def get_comet_telemetry() -> dict[str, Any]:
 
 
 def list_live_tabs() -> list[dict[str, Any]]:
-    """Lists all open Comet windows and tabs via native AppleScript."""
+    """Lists all open Comet windows and tabs via bulk JXA AppleEvents."""
     if not is_comet_running():
         return []
 
     script = r'''
-    set sep to ASCII character 31
-    set rec to ASCII character 30
-    set outList to {}
-    tell application "Comet"
-        set wIdx to 0
-        repeat with w in windows
-            set wIdx to wIdx + 1
-            try
-                set actIdx to active tab index of w
-            on error
-                set actIdx to 0
-            end try
-            try
-                set wId to id of w
-            on error
-                set wId to wIdx
-            end try
-            set tIdx to 0
-            try
-                set tabList to tabs of w
-            on error
-                set tabList to {}
-            end try
-            repeat with t in tabList
-                set tIdx to tIdx + 1
-                try
-                    set tUrl to URL of t
-                on error
-                    set tUrl to ""
-                end try
-                try
-                    set tTitle to title of t
-                on error
-                    set tTitle to ""
-                end try
-                set isAct to "0"
-                if tIdx is equal to actIdx then set isAct to "1"
-                set end of outList to (wIdx as text) & sep & (wId as text) & sep & (tIdx as text) & sep & isAct & sep & tTitle & sep & tUrl
-            end repeat
-        end repeat
-    end tell
-    set AppleScript's text item delimiters to rec
-    return outList as text
+    (() => {
+      const app = Application("Comet");
+      const n = app.windows.length;
+      if (!n) return JSON.stringify({ ids: [], acts: [], urls: [], titles: [] });
+      let ids = [];
+      let acts = [];
+      try { ids = app.windows.id(); } catch (e) {}
+      try { acts = app.windows.activeTabIndex(); } catch (e) {}
+      let urls = [];
+      let titles = [];
+      try {
+        urls = app.windows.tabs.url();
+        titles = app.windows.tabs.title();
+      } catch (e) {
+        urls = [];
+        titles = [];
+        for (let i = 0; i < n; i++) {
+          const w = app.windows[i];
+          try { urls.push(w.tabs.url()); } catch (e2) { urls.push([]); }
+          try { titles.push(w.tabs.title()); } catch (e2) { titles.push([]); }
+        }
+      }
+      return JSON.stringify({ ids, acts, urls, titles });
+    })();
     '''
     try:
-        raw = _run_osascript(script, timeout=10.0)
+        raw = _run_osascript(script, timeout=12.0, language="JavaScript")
+        data = json.loads(raw.strip() or "{}")
     except Exception:
         return []
 
-    tabs: list[dict[str, Any]] = []
-    cleaned_raw = raw.rstrip("\r\n")
-    if not cleaned_raw:
-        return tabs
+    ids = data.get("ids") or []
+    acts = data.get("acts") or []
+    urls_by_win = data.get("urls") or []
+    titles_by_win = data.get("titles") or []
 
-    for entry in cleaned_raw.split("\x1e"):
-        if not entry:
+    tabs: list[dict[str, Any]] = []
+    for w_idx, w_urls in enumerate(urls_by_win, start=1):
+        if not isinstance(w_urls, list):
             continue
-        parts = entry.split("\x1f")
-        if len(parts) < 6:
-            continue
-        w_idx, w_id, t_idx, is_act, title, url = (
-            parts[0].strip(),
-            parts[1].strip(),
-            parts[2].strip(),
-            parts[3].strip(),
-            parts[4],
-            parts[5].rstrip("\r\n"),
+        w_titles = (
+            titles_by_win[w_idx - 1]
+            if (w_idx - 1) < len(titles_by_win) and isinstance(titles_by_win[w_idx - 1], list)
+            else []
         )
-        clean_url, clean_title, _ = unwrap_url(url, title)
-        tabs.append(
-            {
-                "window_idx": int(w_idx),
-                "window_id": w_id,
-                "tab_idx": int(t_idx),
-                "active": is_act == "1",
-                "title": (clean_title or title or clean_url[:80]).strip(),
-                "url": clean_url or url,
-                "raw_url": url,
-                "suspended": bool(clean_url and clean_url != url),
-                "domain": extract_domain(clean_url or url),
-            }
-        )
+        raw_wid = ids[w_idx - 1] if (w_idx - 1) < len(ids) else w_idx
+        w_id = str(w_idx if raw_wid is None else raw_wid)
+        raw_act = acts[w_idx - 1] if (w_idx - 1) < len(acts) else 0
+        try:
+            act_idx = int(raw_act) if raw_act is not None else 0
+        except (TypeError, ValueError):
+            act_idx = 0
+
+        for t_idx, raw_url in enumerate(w_urls, start=1):
+            url = (str(raw_url) if raw_url is not None else "").rstrip("\r\n")
+            raw_title = w_titles[t_idx - 1] if (t_idx - 1) < len(w_titles) else ""
+            title = str(raw_title) if raw_title is not None else ""
+            clean_url, clean_title, _ = unwrap_url(url, title)
+            tabs.append(
+                {
+                    "window_idx": w_idx,
+                    "window_id": w_id,
+                    "tab_idx": t_idx,
+                    "active": t_idx == act_idx,
+                    "title": (clean_title or title or clean_url[:80]).strip(),
+                    "url": clean_url or url,
+                    "raw_url": url,
+                    "suspended": bool(clean_url and clean_url != url),
+                    "domain": extract_domain(clean_url or url),
+                }
+            )
     return tabs
 
 
