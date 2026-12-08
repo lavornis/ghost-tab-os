@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.9.0` · **Stand:** 07.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.9.1` · **Stand:** 08.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -125,6 +125,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `POST` | `/api/backups/restore` | Prüft & stellt Backup sicher wieder her (inkl. Pre-Restore-Snapshot) |
 | `POST` | `/api/bookmarks/add` | Fügt Link direkt per API/Drag&Drop in einen Bookmark-Ordner ein |
 | `POST` | `/api/bridge/obsidian-sync` | Schreibt Markdown-Tab-Digest direkt in den Obsidian-Vault |
+| `POST` | `/api/bridge/protected-tabs` | API-Endpunkt |
 | `POST` | `/api/bridge/sync-tab` | Nimmt eingefrorene Tabs inkl. WebP-Screenshot aus der Extension entgegen |
 | `POST` | `/api/bridge/update` | Startet Self-Update über GitHub Releases / Git |
 | `POST` | `/api/bridge/update-extension` | Aktualisiert die lokale Extension aus GitHub Releases |

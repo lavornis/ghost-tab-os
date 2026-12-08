@@ -118,11 +118,15 @@ def list_live_tabs() -> list[dict[str, Any]]:
     (() => {
       const app = Application("Comet");
       const n = app.windows.length;
-      if (!n) return JSON.stringify({ ids: [], acts: [], urls: [], titles: [] });
+      if (!n) return JSON.stringify({ ids: [], acts: [], vis: [], min: [], urls: [], titles: [] });
       let ids = [];
       let acts = [];
+      let vis = [];
+      let min = [];
       try { ids = app.windows.id(); } catch (e) {}
       try { acts = app.windows.activeTabIndex(); } catch (e) {}
+      try { vis = app.windows.visible(); } catch (e) {}
+      try { min = app.windows.minimized(); } catch (e) {}
       let urls = [];
       let titles = [];
       try {
@@ -137,7 +141,7 @@ def list_live_tabs() -> list[dict[str, Any]]:
           try { titles.push(w.tabs.title()); } catch (e2) { titles.push([]); }
         }
       }
-      return JSON.stringify({ ids, acts, urls, titles });
+      return JSON.stringify({ ids, acts, vis, min, urls, titles });
     })();
     '''
     try:
@@ -148,6 +152,8 @@ def list_live_tabs() -> list[dict[str, Any]]:
 
     ids = data.get("ids") or []
     acts = data.get("acts") or []
+    vis_list = data.get("vis") or []
+    min_list = data.get("min") or []
     urls_by_win = data.get("urls") or []
     titles_by_win = data.get("titles") or []
 
@@ -167,6 +173,8 @@ def list_live_tabs() -> list[dict[str, Any]]:
             act_idx = int(raw_act) if raw_act is not None else 0
         except (TypeError, ValueError):
             act_idx = 0
+        win_vis = bool(vis_list[w_idx - 1]) if (w_idx - 1) < len(vis_list) else True
+        win_min = bool(min_list[w_idx - 1]) if (w_idx - 1) < len(min_list) else False
 
         for t_idx, raw_url in enumerate(w_urls, start=1):
             url = (str(raw_url) if raw_url is not None else "").rstrip("\r\n")
@@ -177,6 +185,8 @@ def list_live_tabs() -> list[dict[str, Any]]:
                 {
                     "window_idx": w_idx,
                     "window_id": w_id,
+                    "window_visible": win_vis,
+                    "window_minimized": win_min,
                     "tab_idx": t_idx,
                     "active": t_idx == act_idx,
                     "title": (clean_title or title or clean_url[:80]).strip(),
@@ -516,6 +526,8 @@ def snapshot_all_live_tabs(close_after: bool = False, keep_window_1: bool = Fals
     created_sessions: list[dict[str, Any]] = []
     windows_to_close: list[int] = []
 
+    media_urls, _, _ = _get_fresh_protected_tabs()
+
     with conn:
         for w_idx in sorted(by_win.keys()):
             if keep_window_1 and w_idx == 1:
@@ -550,7 +562,8 @@ def snapshot_all_live_tabs(close_after: bool = False, keep_window_1: bool = Fals
                     (sid, sname, cnt, now, f"Snapshot aus Comet Fenster {w_idx}"),
                 )
                 created_sessions.append({"id": sid, "name": sname, "tab_count": cnt, "window_idx": w_idx})
-                if close_after:
+                has_media = any((t["url"] in media_urls or t["raw_url"] in media_urls) for t in w_tabs)
+                if close_after and not has_media:
                     windows_to_close.append(w_idx)
     conn.close()
 
@@ -955,6 +968,53 @@ def _save_activity(act: dict[str, int]) -> None:
     tmp.replace(ACTIVITY_PATH)
 
 
+_PROTECTED_LOCK = threading.Lock()
+_PROTECTED_TABS: dict[str, Any] = {
+    "ts": 0.0,
+    "media_urls": set(),
+    "protected_urls": set(),
+}
+_PROTECTED_TTL_SEC = 150.0
+
+
+def update_protected_tabs(media_urls: list[str] | None = None, protected_urls: list[str] | None = None) -> dict[str, Any]:
+    """Store actively playing media and protected tab URLs pushed by the browser extension."""
+    m_set = {str(u).strip() for u in (media_urls or []) if u}
+    p_set = {str(u).strip() for u in (protected_urls or []) if u} | m_set
+    now = time.time()
+    with _PROTECTED_LOCK:
+        _PROTECTED_TABS["ts"] = now
+        _PROTECTED_TABS["media_urls"] = m_set
+        _PROTECTED_TABS["protected_urls"] = p_set
+    return {"ok": True, "media_count": len(m_set), "protected_count": len(p_set)}
+
+
+def _get_fresh_protected_tabs() -> tuple[set[str], set[str], bool]:
+    now = time.time()
+    with _PROTECTED_LOCK:
+        fresh = _PROTECTED_TABS["ts"] > 0 and (now - _PROTECTED_TABS["ts"]) <= _PROTECTED_TTL_SEC
+        if not fresh:
+            return set(), set(), False
+        return set(_PROTECTED_TABS["media_urls"]), set(_PROTECTED_TABS["protected_urls"]), True
+
+
+def _comet_has_active_media_assertion() -> bool:
+    """macOS failsafe: detect active audio/video playback power assertions held by Comet."""
+    try:
+        out = subprocess.check_output(["pmset", "-g", "assertions"], text=True, timeout=2.0)
+    except Exception:
+        return False
+    for line in out.splitlines():
+        low = line.lower()
+        if "(comet):" in low and (
+            "playing audio" in low
+            or "video wake lock" in low
+            or "nodisplaysleepassertion" in low
+        ):
+            return True
+    return False
+
+
 def run_reaper_tick() -> dict[str, Any]:
     """
     3-Rule Smart Auto-Reaper (runs every 60s):
@@ -963,13 +1023,15 @@ def run_reaper_tick() -> dict[str, Any]:
                         (older than min_tab_grace_minutes) until back within max_live_tabs.
       3. RAM brake:     If Comet RSS > max_comet_ram_gb, proactively freeze up to 12 oldest
                         background tabs (older than min_tab_grace_minutes) immediately!
-    Always spares: front window active tab, whitelisted domains, and Ghost-Tab OS own board.
+    Always spares: active tabs in visible non-minimized windows, playing media/video tabs,
+    whitelisted domains, and Ghost-Tab OS own board.
     """
     cfg = load_config()
     if not is_comet_running():
         return {"reaped": 0, "live_tabs": 0, "enabled": cfg.get("auto_reaper_enabled", False)}
 
     tabs = list_live_tabs()
+    media_urls, protected_urls, ext_fresh = _get_fresh_protected_tabs()
     now = int(time.time())
     act = _load_activity()
 
@@ -980,7 +1042,14 @@ def run_reaper_tick() -> dict[str, Any]:
         live_keys.add(key)
         if key not in act:
             act[key] = act.get(legacy_key, now)
-        if t["window_idx"] == 1 and t["active"]:
+        is_vis_active = bool(t["active"] and t.get("window_visible", True) and not t.get("window_minimized", False))
+        is_prot = (
+            t["url"] in media_urls
+            or t["raw_url"] in media_urls
+            or t["url"] in protected_urls
+            or t["raw_url"] in protected_urls
+        )
+        if (t["window_idx"] == 1 and t["active"]) or is_vis_active or is_prot:
             act[key] = now
 
     act = {k: v for k, v in act.items() if k in live_keys}
@@ -994,10 +1063,22 @@ def run_reaper_tick() -> dict[str, Any]:
     max_live = max(5, int(cfg.get("max_live_tabs", 25)))
     max_ram_gb = max(2.5, float(cfg.get("max_comet_ram_gb", 8.5)))
     whitelist = {d.lower() for d in cfg.get("whitelist_domains", [])}
+    media_assertion_active = False if ext_fresh else _comet_has_active_media_assertion()
 
     eligible: list[tuple[int, dict[str, Any]]] = []
     for t in tabs:
         if t["window_idx"] == 1 and t["active"] and cfg.get("keep_front_window_active_tab", True):
+            continue
+        if t["active"] and t.get("window_visible", True) and not t.get("window_minimized", False):
+            continue
+        if (
+            t["url"] in media_urls
+            or t["raw_url"] in media_urls
+            or t["url"] in protected_urls
+            or t["raw_url"] in protected_urls
+        ):
+            continue
+        if not ext_fresh and media_assertion_active and not t.get("suspended"):
             continue
         dom = t["domain"].lower()
         if any(dom == w or dom.endswith("." + w) for w in whitelist):
@@ -1018,6 +1099,8 @@ def run_reaper_tick() -> dict[str, Any]:
     selected_ids: set[tuple[int, int]] = set()
     candidates: list[dict[str, Any]] = []
     reasons: list[str] = []
+    if not ext_fresh and media_assertion_active:
+        reasons.append("media_playing_protected")
 
     # Rule 1: Idle timeout
     for age, t in eligible:

@@ -330,13 +330,85 @@ async function freezeWindow(windowId, customName = '', closeAfter = true) {
   return { saved: savedCount, workspace: ws };
 }
 
+async function isTabPlayingMedia(tab) {
+  if (!tab) return false;
+  if (tab.audible) return true;
+  if (tab.discarded || !tab.id || isSpecialUrl(tab.url)) return false;
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
+      func: () => {
+        if (document.pictureInPictureElement) return true;
+        const els = document.querySelectorAll('video, audio');
+        for (const el of els) {
+          if (!el.paused && !el.ended && el.readyState >= 2) return true;
+        }
+        return false;
+      },
+    });
+    return Array.isArray(results) && results.some((r) => r?.result === true);
+  } catch {
+    return false;
+  }
+}
+
+async function syncProtectedTabsToCompanion() {
+  const base = await getCompanionBase();
+  if (!base) return;
+  try {
+    const [settings, wins] = await Promise.all([
+      getSettings(),
+      chrome.windows.getAll({ populate: true, windowTypes: ['normal'] }).catch(() => []),
+    ]);
+    const mediaUrls = new Set();
+    const protectedUrls = new Set();
+    const candidates = [];
+
+    for (const w of wins) {
+      for (const t of w.tabs || []) {
+        if (!t.url || isSpecialUrl(t.url)) continue;
+        if (t.active && w.state !== 'minimized') protectedUrls.add(t.url);
+        if (settings.keepPinned && t.pinned) protectedUrls.add(t.url);
+        if (settings.keepAudible && !t.discarded) candidates.push(t);
+      }
+    }
+
+    if (candidates.length > 0) {
+      const checks = await Promise.all(candidates.map((t) => isTabPlayingMedia(t)));
+      candidates.forEach((t, idx) => {
+        if (checks[idx]) {
+          mediaUrls.add(t.url);
+          protectedUrls.add(t.url);
+        }
+      });
+    }
+
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), 2000);
+    await fetch(`${base}/api/bridge/protected-tabs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        media_urls: [...mediaUrls],
+        protected_urls: [...protectedUrls],
+      }),
+      signal: ctrl.signal,
+    });
+  } catch {}
+}
+
 async function freezeInactiveWindows() {
+  const settings = await getSettings();
   const currentWin = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
-  const allWins = await chrome.windows.getAll({ windowTypes: ['normal'] });
+  const allWins = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
   let totalSaved = 0;
   let windowsClosed = 0;
   for (const w of allWins) {
     if (currentWin && w.id === currentWin.id) continue;
+    if (settings.keepAudible && (w.tabs || []).length) {
+      const mediaFlags = await Promise.all((w.tabs || []).map((t) => isTabPlayingMedia(t)));
+      if (mediaFlags.some(Boolean)) continue;
+    }
     const res = await freezeWindow(w.id, '', true);
     if (res.saved > 0) {
       totalSaved += res.saved;
@@ -448,7 +520,7 @@ async function discardAllInactiveTabs() {
   for (const t of tabs) {
     if (t.active || t.discarded || isSpecialUrl(t.url)) continue;
     if (settings.keepPinned && t.pinned) continue;
-    if (settings.keepAudible && t.audible) continue;
+    if (settings.keepAudible && (await isTabPlayingMedia(t))) continue;
     if (isWhitelisted(t.url, settings)) continue;
     try {
       await chrome.tabs.discard(t.id);
@@ -493,7 +565,7 @@ async function runRamGuardTick() {
   for (const t of tabs) {
     if (t.active || isSpecialUrl(t.url)) continue;
     if (settings.keepPinned && t.pinned) continue;
-    if (settings.keepAudible && t.audible) continue;
+    if (settings.keepAudible && (await isTabPlayingMedia(t))) continue;
     if (isWhitelisted(t.url, settings)) continue;
 
     const idle = now - (act[String(t.id)] || now);
@@ -511,6 +583,7 @@ async function runRamGuardTick() {
       } catch {}
     }
   }
+  await syncProtectedTabsToCompanion();
   await updateBadge();
 }
 
@@ -820,6 +893,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   chrome.alarms.create('extUpdateTick', { periodInMinutes: 5 });
   await updateBadge();
   setupContextMenus();
+  await syncProtectedTabsToCompanion();
   await checkExtensionAutoReload();
 });
 
@@ -829,6 +903,7 @@ chrome.runtime.onStartup.addListener(async () => {
   chrome.alarms.create('extUpdateTick', { periodInMinutes: 5 });
   await updateBadge();
   setupContextMenus();
+  await syncProtectedTabsToCompanion();
   await checkExtensionAutoReload();
 });
 
@@ -840,6 +915,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   await touchTab(tabId);
+  syncProtectedTabsToCompanion();
   setTimeout(async () => {
     try {
       const tab = await chrome.tabs.get(tabId);
@@ -849,6 +925,10 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.audible !== undefined || changeInfo.pinned !== undefined) {
+    if (changeInfo.audible) await touchTab(tabId);
+    syncProtectedTabsToCompanion();
+  }
   if (changeInfo.status === 'complete' && tab.active) {
     await touchTab(tabId);
     setTimeout(() => captureActiveTabPreview(tab), 800);

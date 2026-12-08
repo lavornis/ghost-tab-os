@@ -704,6 +704,14 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 self._send_json(res)
                 return
 
+            if path == "/api/bridge/protected-tabs":
+                res = cb.update_protected_tabs(
+                    media_urls=body.get("media_urls") if isinstance(body.get("media_urls"), list) else [],
+                    protected_urls=body.get("protected_urls") if isinstance(body.get("protected_urls"), list) else [],
+                )
+                self._send_json(res)
+                return
+
             if path == "/api/bridge/obsidian-sync":
                 res = obsidian_sync.sync_ghost_tabs_to_obsidian(days=int(body.get("days", 14)))
                 self._send_json(res)

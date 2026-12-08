@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.9.1 (2026-12-08) — 4-Layer Video/Audio & Visible-Window Auto-Reaper Protection
+- **Sichtbare Fenster & aktive Medien im Auto-Reaper geschützt (`companion/comet_bridge.py`, `companion/server.py`):**
+  - `list_live_tabs()` liest per JXA ab sofort `window_visible` und `window_minimized` mit; `run_reaper_tick()` schützt aktive Tabs in **jedem** sichtbaren, nicht-minimierten Fenster (z. B. 2. Monitor / Nebenfenster).
+  - Neuer Endpunkt `POST /api/bridge/protected-tabs` + `update_protected_tabs()`: empfängt aktiv spielende Medien-URLs und geschützte Tabs von der Extension; sowohl Auto-Reaper als auch `snapshot_all_live_tabs(close_after=True)` schließen keine Fenster mit laufenden Medien.
+  - **macOS-`pmset`-Medien-Failsafe:** Ist die Extension nicht aktiv (`not ext_fresh`), prüft `_comet_has_active_media_assertion()` auf `Playing audio` / `Video Wake Lock` / `NoDisplaySleepAssertion` von Comet und schont alle offenen Live-Tabs (`media_playing_protected`).
+- **Aktive Video-/Audio- & Bild-in-Bild-Erkennung in der Extension (`extension/background.js`):**
+  - `isTabPlayingMedia()` erkennt `tab.audible`, stummgeschaltete laufende `<video>`/`<audio>`-Elemente (inkl. iframes) und Picture-in-Picture und schützt sie in `runRamGuardTick()`, `discardAllInactiveTabs()` und `freezeInactiveWindows()`.
+- **Favicon- & Logo-Cache-Buster (`companion/ui.html`):**
+  - `?v=1.9.1` auf `/favicon.png` und `/logo.png` erzwingt sauberes Neuladen des Phantom-Cut-Icons.
+
 ## v1.9.0 (2026-12-07) — „Phantom Cut“ Brand & Corporate Design Overhaul
 - **Neues Vektor-Logo „Phantom Cut“ (`docs/store-assets/logo.svg`, `extension/icons/icon{16,32,48,128}.png`, `companion/logo.png`):**
   - Rein geometrische Vektor-Marke (Kobalt `#1D4ED8` Squircle, kontraststarkes weißes Ghost-Tab-Symbol mit klaren Pill-Augen und Smaragd-Mint-Punkt `#10B981`) — messerscharf skaliert von `1024×1024 px` bis `16×16 px` Browser-Toolbar.
