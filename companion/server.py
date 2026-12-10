@@ -597,6 +597,11 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, **res})
                 return
 
+            if path == "/api/merge-windows":
+                res = cb.merge_all_windows(skip_media=bool(body.get("skip_media", True)))
+                self._send_json({"ok": True, **res})
+                return
+
             if path == "/api/freeze-window":
                 res = cb.freeze_window(
                     int(body["window_idx"]),

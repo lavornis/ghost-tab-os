@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.9.2 (2026-12-10) — Merge All Windows (Zero-Reload) & Phantom Cut Store Screenshots
+
+- **Alle Fenster zusammenführen (Zero-Reload):**
+  - **Chrome/Firefox Extension (`extension/background.js`, `popup.html/js`, `board.html/js`, `i18n.js`):** Neuer Button **„Fenster zusammenführen“** (`#btnMergeWindows`) führt alle normalen Browser-Fenster per nativem `chrome.tabs.move()` (bzw. `browser.tabs.move()`) ins Ziel-Fenster zusammen — ohne Reload und inklusive erhaltener `discarded`-States. URL-Duplikate werden automatisch bereinigt (aktiver Tab gewinnt).
+  - **Companion App & Web-UI (`companion/comet_bridge.py`, `companion/server.py`, `companion/ui.html`):** Neuer Endpunkt `POST /api/merge-windows` und Sidebar-Button `#mergeWindowsBtn` rufen `merge_all_windows(skip_media=True)` auf: Tabs werden ins Hauptfenster zusammengeführt, Medien-Fenster bleiben geschützt.
+- **Chrome Web Store Assets (`docs/store-assets/`):** Drei aktualisierte `1280×800`-Screenshots (24-Bit RGB ohne Alpha) im neuen Phantom-Cut-Design (`store-screenshot-1280x800.png`, `store-screenshot-de-1280x800.png`, `store-screenshot-analytics-1280x800.png`).
+
 ## v1.9.1 (2026-12-08) — 4-Layer Video/Audio & Visible-Window Auto-Reaper Protection
 - **Sichtbare Fenster & aktive Medien im Auto-Reaper geschützt (`companion/comet_bridge.py`, `companion/server.py`):**
   - `list_live_tabs()` liest per JXA ab sofort `window_visible` und `window_minimized` mit; `run_reaper_tick()` schützt aktive Tabs in **jedem** sichtbaren, nicht-minimierten Fenster (z. B. 2. Monitor / Nebenfenster).

@@ -1745,6 +1745,15 @@ document.getElementById('btnDedup').addEventListener('click', async () => {
   refreshAll();
 });
 
+document.getElementById('btnMergeWindows')?.addEventListener('click', async () => {
+  const r = await chrome.runtime.sendMessage({ type: 'MERGE_ALL_WINDOWS' });
+  const msg = r?.movedTabs
+    ? t('toastMergeWin', { t: r.movedTabs, w: r.mergedWindows || 1 }, settings?.lang)
+    : t('toastMergeNone', {}, settings?.lang);
+  toast(msg);
+  refreshAll();
+});
+
 document.getElementById('btnNewWs').addEventListener('click', async () => {
   const lang = getLang(settings?.lang);
   const name = prompt(t('promptNewWs', {}, lang));

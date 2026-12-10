@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Ghost-Tab OS · Visual Tab & Bookmark Vault</title>
-  <link rel="icon" type="image/png" href="/favicon.png?v=1.9.1" />
+  <link rel="icon" type="image/png" href="/favicon.png?v=1.9.2" />
   <style>
     :root {
       /* Light Theme (Phantom Cut — clean, high-contrast Cobalt + Mint) */
@@ -1015,7 +1015,7 @@
 <body>
   <header class="topbar">
     <div class="brand" onclick="switchTab('ghost')">
-      <img class="brand-icon-img" src="/logo.png?v=1.9.1" alt="Ghost-Tab OS" />
+      <img class="brand-icon-img" src="/logo.png?v=1.9.2" alt="Ghost-Tab OS" />
       <span>Ghost-Tab OS</span>
     </div>
 
@@ -1082,6 +1082,7 @@
       </div>
 
       <div class="sb-footer">
+        <button id="mergeWindowsBtn" data-i18n="btnMergeWindows" onclick="mergeWindows()">🪟 Alle Fenster bündeln</button>
         <button id="snapshotAllBtn" data-i18n="btnSnapshotAll" onclick="snapshotAll()">📸 Snapshot alle Tabs</button>
         <button id="backfillThumbsBtn" data-i18n="btnBackfillThumbs" onclick="backfillThumbs()">🖼️ Vorschaubilder laden</button>
         <button id="reaperBtn" onclick="toggleReaper()">🤖 Auto-Reaper: AUS</button>
@@ -1141,6 +1142,7 @@
         navSettings: 'Einstellungen',
         navTopics: 'Themen',
         navTopSites: 'Top-Websites',
+        btnMergeWindows: '🪟 Alle Fenster bündeln',
         btnSnapshotAll: '📸 Snapshot alle Tabs',
         btnBackfillThumbs: '🖼️ Vorschaubilder laden',
         reaperOn: '🤖 Auto-Reaper: AN ({min}m)',
@@ -1243,6 +1245,7 @@
         navSettings: 'Settings',
         navTopics: 'Topics',
         navTopSites: 'Top Sites',
+        btnMergeWindows: '🪟 Merge all windows',
         btnSnapshotAll: '📸 Snapshot all tabs',
         btnBackfillThumbs: '🖼️ Fetch thumbnails',
         reaperOn: '🤖 Auto-Reaper: ON ({min}m)',
@@ -3066,6 +3069,59 @@
     async function itemAction(id, action) {
       await api('/api/item-action', { id, action });
       refreshAll();
+    }
+    let mergeResetTimer = null;
+    async function mergeWindows() {
+      const btn = document.getElementById('mergeWindowsBtn');
+      if (btn?.classList.contains('is-busy')) return;
+      if (mergeResetTimer) { clearTimeout(mergeResetTimer); mergeResetTimer = null; }
+      if (btn) {
+        btn.classList.remove('is-done');
+        btn.classList.add('is-busy');
+        btn.disabled = true;
+        btn.textContent = lang === 'de' ? '⏳ Bündle Fenster…' : '⏳ Merging windows…';
+      }
+      toast(lang === 'de' ? '🪟 Fasse offene Fenster zusammen…' : '🪟 Merging open windows…');
+      try {
+        const r = await api('/api/merge-windows', { skip_media: true });
+        const moved = r.moved_tabs || 0;
+        const merged = r.merged_windows || 0;
+        const skipped = r.skipped_media_windows || 0;
+        let msg;
+        if (merged > 0 || moved > 0) {
+          msg = lang === 'de'
+            ? `🪟 ${moved} Tabs aus ${merged} Fenstern gebündelt`
+            : `🪟 Merged ${moved} tabs from ${merged} windows`;
+          if (skipped > 0) {
+            msg += lang === 'de' ? ` (${skipped} Video-Fenster geschützt)` : ` (${skipped} media windows protected)`;
+          }
+        } else if (skipped > 0) {
+          msg = lang === 'de' ? `🎬 ${skipped} Video-Fenster geschützt` : `🎬 ${skipped} media windows protected`;
+        } else {
+          msg = lang === 'de' ? '✅ Alle Tabs sind bereits in einem Fenster' : '✅ All tabs are already in one window';
+        }
+        toast(msg);
+        if (btn) {
+          btn.classList.add('is-done');
+          btn.textContent = merged > 0
+            ? (lang === 'de' ? `✅ ${merged} Fenster gebündelt` : `✅ Merged ${merged} win`)
+            : (lang === 'de' ? '✅ 1 Fenster aktiv' : '✅ Already 1 window');
+          mergeResetTimer = setTimeout(() => {
+            btn.classList.remove('is-done');
+            btn.textContent = t('btnMergeWindows');
+            mergeResetTimer = null;
+          }, 2200);
+        }
+        refreshAll(false);
+      } catch (err) {
+        toast(lang === 'de' ? '❌ Zusammenfassen fehlgeschlagen' : '❌ Window merge failed');
+        if (btn) btn.textContent = t('btnMergeWindows');
+      } finally {
+        if (btn) {
+          btn.classList.remove('is-busy');
+          btn.disabled = false;
+        }
+      }
     }
     let snapshotResetTimer = null;
     async function snapshotAll() {

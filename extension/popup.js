@@ -121,6 +121,15 @@ document.getElementById('btnDedup').addEventListener('click', async () => {
   refreshStats();
 });
 
+document.getElementById('btnMergeWindows')?.addEventListener('click', async () => {
+  const r = await chrome.runtime.sendMessage({ type: 'MERGE_ALL_WINDOWS' });
+  const msg = r?.movedTabs
+    ? t('toastMergeWin', { t: r.movedTabs, w: r.mergedWindows || 1 }, curLang)
+    : t('toastMergeNone', {}, curLang);
+  showMsg(msg);
+  refreshStats();
+});
+
 let folderTimer = null;
 let lastPopupFolders = [];
 

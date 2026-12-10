@@ -418,6 +418,68 @@ def _close_window(window_idx: int) -> bool:
     return _run_osascript(script, timeout=8.0).strip() == "closed"
 
 
+def merge_all_windows(skip_media: bool = True) -> dict[str, Any]:
+    """
+    Merge all secondary Comet windows (window_idx >= 2) into window 1 in background
+    and close the merged windows from highest index downwards.
+    Respects fresh playing media_urls when skip_media=True.
+    """
+    tabs = list_live_tabs()
+    if not tabs:
+        return {"moved_tabs": 0, "merged_windows": 0, "skipped_media_windows": 0}
+
+    by_win: dict[int, list[dict[str, Any]]] = {}
+    for t in tabs:
+        by_win.setdefault(t["window_idx"], []).append(t)
+
+    if len(by_win) <= 1:
+        return {"moved_tabs": 0, "merged_windows": 0, "skipped_media_windows": 0}
+
+    media_urls, _, _ = _get_fresh_protected_tabs()
+    win1_urls = {t["url"] for t in by_win.get(1, []) if t.get("url")}
+    all_urls_to_open: list[str] = []
+    windows_to_close: list[int] = []
+    skipped_media = 0
+
+    for w_idx in sorted(by_win.keys()):
+        if w_idx == 1:
+            continue
+        w_tabs = by_win[w_idx]
+        if skip_media and any(
+            (t["url"] in media_urls or t["raw_url"] in media_urls) for t in w_tabs
+        ):
+            skipped_media += 1
+            continue
+        for t in w_tabs:
+            u = t.get("url") or ""
+            if not u.startswith(("http://", "https://")):
+                continue
+            if "127.0.0.1:4884" in u or "localhost:4884" in u:
+                continue
+            if u not in win1_urls:
+                win1_urls.add(u)
+                all_urls_to_open.append(u)
+        windows_to_close.append(w_idx)
+
+    moved_tabs = 0
+    if all_urls_to_open:
+        moved_tabs = open_urls_in_comet(all_urls_to_open, new_window=False, background=True)
+
+    merged_windows = 0
+    for w_idx in sorted(windows_to_close, reverse=True):
+        try:
+            if _close_window(w_idx):
+                merged_windows += 1
+        except Exception:
+            pass
+
+    return {
+        "moved_tabs": moved_tabs,
+        "merged_windows": merged_windows,
+        "skipped_media_windows": skipped_media,
+    }
+
+
 # --- Async Reader Text Enricher ---
 
 def _extract_readable_excerpt(raw_html: str) -> str:

@@ -530,6 +530,47 @@ async function discardAllInactiveTabs() {
   return { discarded };
 }
 
+async function mergeAllWindows() {
+  const allWins = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
+  const focused = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] }).catch(() => null);
+  const targetWin = (focused && allWins.some((w) => w.id === focused.id) ? focused : null) || allWins[0];
+  if (!targetWin) return { movedTabs: 0, mergedWindows: 0 };
+
+  const sourceWins = allWins.filter((w) => w.id !== targetWin.id && w.incognito === targetWin.incognito);
+  if (!sourceWins.length) return { movedTabs: 0, mergedWindows: 0, targetWindowId: targetWin.id };
+
+  let movedTabs = 0;
+  let mergedWindows = 0;
+  for (const w of sourceWins) {
+    const tabs = w.tabs || [];
+    const tabIds = tabs.map((t) => t.id).filter(Boolean);
+    if (!tabIds.length) continue;
+    const pinnedIds = tabs.filter((t) => t.pinned && t.id).map((t) => t.id);
+    let movedHere = 0;
+    try {
+      await chrome.tabs.move(tabIds, { windowId: targetWin.id, index: -1 });
+      movedHere = tabIds.length;
+    } catch {
+      for (const tid of tabIds) {
+        try {
+          await chrome.tabs.move(tid, { windowId: targetWin.id, index: -1 });
+          movedHere++;
+        } catch {}
+      }
+    }
+    for (const pid of pinnedIds) {
+      await chrome.tabs.update(pid, { pinned: true }).catch(() => {});
+    }
+    if (movedHere > 0) {
+      movedTabs += movedHere;
+      mergedWindows++;
+    }
+  }
+  await chrome.windows.update(targetWin.id, { focused: true }).catch(() => {});
+  await updateBadge();
+  return { movedTabs, mergedWindows, targetWindowId: targetWin.id };
+}
+
 async function openOrFocusBoard() {
   const existing = await chrome.tabs.query({ url: BOARD_URL + '*' });
   if (existing.length > 0) {
@@ -1067,6 +1108,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return { ok: true, ...(await deduplicateOpenTabs()) };
         case 'DISCARD_INACTIVE':
           return { ok: true, ...(await discardAllInactiveTabs()) };
+        case 'MERGE_ALL_WINDOWS':
+          return { ok: true, ...(await mergeAllWindows()) };
         case 'RESTORE_SNAPSHOT': {
           const snap = msg.snapshot;
           let opened = 0;
