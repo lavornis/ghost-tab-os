@@ -1,12 +1,12 @@
 # <img src="docs/store-assets/store-icon-128x128.png" width="38" align="absmiddle" alt="Ghost-Tab OS" /> Ghost-Tab OS — Visual Zero-RAM Tab & Bookmark Suite
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.9.2` · **Stand:** 10.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v1.9.2` · **Stand:** 21.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 **Behalte 1.000+ Tabs und 200.000+ Lesezeichen mit echten Seiten-Vorschaubildern, < 10 ms Volltextsuche, Obsidian-Sync & KI-MCP-Server — bei ~0 MB Browser-RAM. 100 % lokal, kostenlos, ohne Account.**
 
-[![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-Ghost--Tab%20OS%20installieren-1d4ed8?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/pnhcdbbkpgjloekhmadcnpljadglbgnb)
+[![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-Ghost--Tab%20OS%20installieren-1d4ed8?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/pnhcdbbkpgjloekhmadcnpljadglbgnb) [![License: MIT](https://img.shields.io/badge/License-MIT-10b981?style=for-the-badge)](LICENSE)
 
 ## Dokumentation
 - 📘 **[Anleitung für Dummies (macOS, Windows & Linux)](docs/ANLEITUNG-FUER-DUMMIES.md)** — Schritt-für-Schritt ohne Fachchinesisch
@@ -28,3 +28,6 @@
 - `companion/` — Optionaler Cross-Platform Companion (SQLite-FTS5 Vault, HTTP & Chrome Native Messaging Bridge, Obsidian-Vault-Sync, eingebauter MCP-Server, Smart-Hybrid Bookmark-Slimmer, Favicon-Rebuilder & GitHub Auto-Updater).
 - `launchers/` — Schnellzugriffs-Adapter für **macOS (Raycast)**, **Windows (PowerShell / Flow Launcher)** und **Linux (Rofi / Wofi)**.
 - `scripts/sync_docs.py` — Hält Versionen, Manifest, Shortcuts, API-Tabellen, CLI-Befehle und beide Handbücher bei jeder Änderung automatisch synchron.
+
+## Lizenz
+Veröffentlicht unter der [MIT-Lizenz](LICENSE) © 2026 lavornis.
