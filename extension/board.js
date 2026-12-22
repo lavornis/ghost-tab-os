@@ -1801,10 +1801,38 @@ document.getElementById('importFile').addEventListener('change', async (e) => {
   }
 });
 
+async function closeSidePanel() {
+  try {
+    if (typeof browser !== 'undefined' && browser.sidebarAction?.close) {
+      await browser.sidebarAction.close();
+      return;
+    }
+  } catch {}
+  window.close();
+}
+
+document.getElementById('btnCloseSidePanel')?.addEventListener('click', () => {
+  closeSidePanel();
+});
+
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     document.getElementById('searchInput').focus();
+    return;
+  }
+  if (e.key === 'Escape' && document.body.classList.contains('sidepanel')) {
+    const ov = document.getElementById('extConOverlay');
+    if (ov?.classList.contains('show')) {
+      ov.classList.remove('show');
+      return;
+    }
+    const active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+      active.blur();
+      return;
+    }
+    closeSidePanel();
   }
 });
 

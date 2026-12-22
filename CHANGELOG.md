@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.9.3 (2026-12-22) — Side-Panel Close Button (`✕`) & `Esc` Shortcut
+
+- **Side-Panel schließen (`extension/board.html`, `styles.css`, `board.js`, `i18n.js`):** Neuer `✕`-Schließen-Button (`#btnCloseSidePanel`) rechts in der Side-Panel-Topbar (nur im Side-Panel-Modus sichtbar) für Browser ohne native Side-Panel-Kopfzeile (z. B. Comet). Schließt nativ via `browser.sidebarAction.close()` (Firefox) bzw. `window.close()` (Chromium/Comet).
+- **`Esc`-Shortcut im Side-Panel:** Schließt kontextbewusst zuerst ein offenes Konstellations-Overlay, verlässt bei Fokus ein Eingabefeld und schließt anschließend das Side-Panel.
+
 ## v1.9.2 (2026-12-10) — Merge All Windows (Zero-Reload) & Phantom Cut Store Screenshots
 
 - **Alle Fenster zusammenführen (Zero-Reload):**

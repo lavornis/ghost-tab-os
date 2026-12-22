@@ -263,6 +263,9 @@ body.sidepanel .cards-grid { grid-template-columns: 1fr; }
 body.sidepanel main.stage { padding: 12px 12px 48px; }
 .sp-nav { display: none; gap: 4px; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border); overflow-x: auto; }
 body.sidepanel .sp-nav { display: flex; }
+.sp-close { display: none; font-weight: 700; min-width: 32px; padding: 0 9px; align-items: center; justify-content: center; }
+body.sidepanel .sp-close { display: inline-flex; }
+body.sidepanel .sp-close:hover { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
 
 .v-card.is-opened, .l-row.is-opened { border-color: #059669; }
 .v-card.is-opened .v-thumb::after {
