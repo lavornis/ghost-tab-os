@@ -130,6 +130,11 @@ document.getElementById('btnMergeWindows')?.addEventListener('click', async () =
   refreshStats();
 });
 
+document.getElementById('btnRestoreSelect')?.addEventListener('click', async () => {
+  await chrome.runtime.sendMessage({ type: 'OPEN_BOARD', query: '?tab=ghost&select=1', selectMode: true });
+  window.close();
+});
+
 let folderTimer = null;
 let lastPopupFolders = [];
 

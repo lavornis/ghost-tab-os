@@ -48,6 +48,10 @@ let companionSearchTimer = null;
 let bgOpenMode = localStorage.getItem('gt_ext_bg_open') !== '0'; // default ON: focus stays in Side Panel / Board
 const openedIds = new Set();
 let currentVisibleGhosts = [];
+let selectMode = params.get('select') === '1';
+const selectedIds = new Set();
+let lastSelectedId = '';
+let popAfterBatchRestore = true;
 let domStatsRange = '24h';
 let domStatsSort = 'desc';
 let domStatsQuery = '';
@@ -611,15 +615,246 @@ function renderSidebar() {
   }
 }
 
+const GENERIC_WS_NAMES = new Set(['', 'Geparkt', 'Schnell-Freeze', 'Companion Vault', 'Companion Bookmark']);
+
+function constellationKeyFor(item) {
+  if (item?.workspaceId) return `ws:${item.workspaceId}`;
+  if (item?.groupKey) return `grp:${item.groupKey}`;
+  const wn = String(item?.workspaceName || '').trim();
+  if (wn && !GENERIC_WS_NAMES.has(wn) && wn !== item?.domain) return `wname:${wn}`;
+  return 'single';
+}
+
+function getConstellationPeers(item) {
+  const all = getMergedGhosts();
+  if (!item._companion && item.workspaceId) {
+    return all.filter((g) => !g._companion && g.workspaceId === item.workspaceId);
+  }
+  if (item.groupKey) {
+    return all.filter((g) => g.groupKey === item.groupKey);
+  }
+  if (item.workspaceName && !GENERIC_WS_NAMES.has(item.workspaceName)) {
+    return all.filter((g) => g.workspaceName === item.workspaceName);
+  }
+  return [item];
+}
+
+function buildWindowSpecsFromItems(items) {
+  const groups = new Map();
+  for (const it of items || []) {
+    const key = constellationKeyFor(it);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(it);
+  }
+  const windows = [];
+  let totalTabs = 0;
+  for (const grp of groups.values()) {
+    const activeIdx = grp.findIndex((it) => it.wasActive);
+    windows.push({
+      tabs: grp.map((it) => ({
+        url: it.url,
+        title: it.title || it.url,
+        pinned: !!it.pinned,
+        groupTitle: it.groupTitle || '',
+        groupColor: it.groupColor || '',
+        wasActive: !!it.wasActive
+      })),
+      activeIndex: activeIdx >= 0 ? activeIdx : 0
+    });
+    totalTabs += grp.length;
+  }
+  return { windows, totalTabs, windowCount: windows.length };
+}
+
+function toggleItemSelection(item, shiftKey = false) {
+  if (shiftKey && lastSelectedId && currentVisibleGhosts.length) {
+    const a = currentVisibleGhosts.findIndex((x) => x.id === lastSelectedId);
+    const b = currentVisibleGhosts.findIndex((x) => x.id === item.id);
+    if (a >= 0 && b >= 0) {
+      const [lo, hi] = a <= b ? [a, b] : [b, a];
+      const turnOn = !selectedIds.has(item.id);
+      for (let i = lo; i <= hi; i++) {
+        if (turnOn) selectedIds.add(currentVisibleGhosts[i].id);
+        else selectedIds.delete(currentVisibleGhosts[i].id);
+      }
+      lastSelectedId = item.id;
+      renderMain();
+      return;
+    }
+  }
+  if (selectedIds.has(item.id)) selectedIds.delete(item.id);
+  else selectedIds.add(item.id);
+  lastSelectedId = item.id;
+  renderMain();
+}
+
+function toggleConstellationSelection(item) {
+  const lang = getLang(settings?.lang);
+  const peers = getConstellationPeers(item);
+  if (!peers.length) return;
+  const allSelected = peers.every((p) => selectedIds.has(p.id));
+  for (const p of peers) {
+    if (allSelected) selectedIds.delete(p.id);
+    else selectedIds.add(p.id);
+  }
+  toast(t(allSelected ? 'toastGrpUnselected' : 'toastGrpSelected', { n: peers.length }, lang));
+  renderMain();
+}
+
+async function restoreSelectedItems(items, { sleepInactive = true, popFromGhost = true } = {}) {
+  const lang = getLang(settings?.lang);
+  if (!items.length) return;
+  const { windows, totalTabs, windowCount } = buildWindowSpecsFromItems(items);
+  if (!sleepInactive && totalTabs > 20 && !confirm(t('confirmBatchFull', { n: totalTabs, w: windowCount }, lang))) return;
+  if (sleepInactive && totalTabs > 80 && !confirm(t('confirmBatchSleep', { n: totalTabs, w: windowCount }, lang))) return;
+
+  const res = await chrome.runtime.sendMessage({
+    type: 'RESTORE_WINDOW_BATCH',
+    windows,
+    sleepInactive: !!sleepInactive,
+    focusLast: true
+  });
+  if (!res?.ok) {
+    toast(`❌ ${res?.error || 'Restore failed'}`);
+    return;
+  }
+
+  if (popFromGhost) {
+    const base = (settings?.companionUrl || 'http://127.0.0.1:4884').replace(/\/$/, '');
+    for (const tb of items) {
+      const isCmp = tb._companion || String(tb.id || '').startsWith('cmp_');
+      if (isCmp) {
+        const numId = tb.numericId || Number(String(tb.id).replace(/^cmp_/, ''));
+        if (companionStatus && numId && !tb._isBookmark) {
+          fetch(`${base}/api/item-action`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: numId, action: 'thawed' })
+          }).catch(() => {});
+          companionGhosts = companionGhosts.filter((c) => c.id !== tb.id);
+        }
+      } else {
+        await updateGhostTab(tb.id, { status: 'thawed', lastOpenedAt: Date.now() });
+        ghosts = ghosts.filter((g) => g.id !== tb.id);
+        const localRef = allLocalGhosts.find((g) => g.id === tb.id);
+        if (localRef) localRef.status = 'thawed';
+      }
+    }
+  }
+
+  selectedIds.clear();
+  lastSelectedId = '';
+  toast(
+    sleepInactive
+      ? t('toastBatchRestoredSleep', { t: res.openedTabs || 0, w: res.openedWindows || 1, s: res.sleptTabs || 0 }, lang)
+      : t('toastBatchRestoredFull', { t: res.openedTabs || 0, w: res.openedWindows || 1 }, lang)
+  );
+  renderSidebar();
+  renderMain();
+}
+
+function renderBatchBar(container, visibleList, lang) {
+  const allById = new Map(getMergedGhosts().map((g) => [g.id, g]));
+  for (const it of visibleList || []) {
+    if (!allById.has(it.id)) allById.set(it.id, it);
+  }
+  const picked = [];
+  for (const id of selectedIds) {
+    const it = allById.get(id);
+    if (it) picked.push(it);
+    else selectedIds.delete(id);
+  }
+  const { totalTabs, windowCount } = buildWindowSpecsFromItems(picked);
+
+  const bar = document.createElement('div');
+  bar.className = 'batch-bar';
+
+  const left = document.createElement('div');
+  left.className = 'batch-left';
+  const meta = document.createElement('span');
+  meta.className = 'batch-meta';
+  meta.textContent = picked.length
+    ? t('batchCount', { t: totalTabs, w: windowCount }, lang)
+    : t('batchEmpty', {}, lang);
+
+  const bVis = document.createElement('button');
+  bVis.className = 'sm';
+  bVis.textContent = t('btnSelectVisible', {}, lang);
+  bVis.addEventListener('click', () => {
+    for (const it of visibleList || []) selectedIds.add(it.id);
+    renderMain();
+  });
+
+  const bClr = document.createElement('button');
+  bClr.className = 'sm';
+  bClr.textContent = t('btnClearSelect', {}, lang);
+  bClr.disabled = picked.length === 0;
+  bClr.addEventListener('click', () => {
+    selectedIds.clear();
+    lastSelectedId = '';
+    renderMain();
+  });
+
+  const lblPop = document.createElement('label');
+  lblPop.className = 'batch-chk';
+  const chkPop = document.createElement('input');
+  chkPop.type = 'checkbox';
+  chkPop.checked = popAfterBatchRestore;
+  chkPop.addEventListener('change', () => { popAfterBatchRestore = chkPop.checked; });
+  const popTxt = document.createElement('span');
+  popTxt.textContent = t('batchPopLabel', {}, lang);
+  lblPop.append(chkPop, popTxt);
+
+  left.append(meta, bVis, bClr, lblPop);
+
+  const acts = document.createElement('div');
+  acts.className = 'batch-acts';
+
+  const bSleep = document.createElement('button');
+  bSleep.className = 'sm primary';
+  bSleep.textContent = t('btnRestoreSleep', {}, lang);
+  bSleep.disabled = picked.length === 0;
+  bSleep.addEventListener('click', () => restoreSelectedItems(picked, { sleepInactive: true, popFromGhost: popAfterBatchRestore }));
+
+  const bFull = document.createElement('button');
+  bFull.className = 'sm';
+  bFull.textContent = t('btnRestoreFull', {}, lang);
+  bFull.disabled = picked.length === 0;
+  bFull.addEventListener('click', () => restoreSelectedItems(picked, { sleepInactive: false, popFromGhost: popAfterBatchRestore }));
+
+  const bClose = document.createElement('button');
+  bClose.className = 'sm';
+  bClose.textContent = '✕';
+  bClose.title = t('btnSelectModeExit', {}, lang);
+  bClose.addEventListener('click', () => {
+    selectMode = false;
+    selectedIds.clear();
+    lastSelectedId = '';
+    renderMain();
+  });
+
+  acts.append(bSleep, bFull, bClose);
+  bar.append(left, acts);
+  container.appendChild(bar);
+}
+
 function buildCardElement(item) {
   const shot = item.screenshot || ytThumb(item.url);
   const [c1, c2] = pastelFor(item.domain);
+  const isSel = selectedIds.has(item.id);
 
   if (settings.viewMode === 'list') {
     const row = document.createElement('div');
-    row.className = 'l-row' + (openedIds.has(item.id) ? ' is-opened' : '');
-    row.draggable = true;
+    row.className = 'l-row' + (openedIds.has(item.id) ? ' is-opened' : '') + (selectMode ? ' select-mode' : '') + (isSel ? ' is-selected' : '');
+    row.draggable = !selectMode;
     row.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', item.id));
+
+    if (selectMode) {
+      const chk = document.createElement('span');
+      chk.className = 'sel-chk';
+      chk.textContent = '✓';
+      row.appendChild(chk);
+    }
 
     const thumb = document.createElement('div');
     thumb.className = 'l-thumb';
@@ -647,17 +882,26 @@ function buildCardElement(item) {
 
     const acts = buildCardActions(item);
     row.append(thumb, main, acts);
-    row.addEventListener('click', () => thawItemObj(item, bgOpenMode));
+    row.addEventListener('click', (e) => {
+      if (selectMode) toggleItemSelection(item, e.shiftKey);
+      else thawItemObj(item, bgOpenMode);
+    });
     return row;
   }
 
   const card = document.createElement('div');
-  card.className = 'v-card' + (openedIds.has(item.id) ? ' is-opened' : '');
-  card.draggable = true;
+  card.className = 'v-card' + (openedIds.has(item.id) ? ' is-opened' : '') + (selectMode ? ' select-mode' : '') + (isSel ? ' is-selected' : '');
+  card.draggable = !selectMode;
   card.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', item.id));
 
   const thumb = document.createElement('div');
   thumb.className = 'v-thumb';
+  if (selectMode) {
+    const chk = document.createElement('span');
+    chk.className = 'sel-chk';
+    chk.textContent = '✓';
+    thumb.appendChild(chk);
+  }
   if (shot) {
     const img = document.createElement('img');
     img.className = 'shot';
@@ -739,7 +983,10 @@ function buildCardElement(item) {
   body.appendChild(foot);
 
   card.append(thumb, body);
-  card.addEventListener('click', () => thawItemObj(item, bgOpenMode));
+  card.addEventListener('click', (e) => {
+    if (selectMode) toggleItemSelection(item, e.shiftKey);
+    else thawItemObj(item, bgOpenMode);
+  });
   return card;
 }
 
@@ -770,8 +1017,13 @@ function buildCardActions(item) {
     const bGrp = document.createElement('button');
     bGrp.className = 'sm group-pill';
     bGrp.textContent = `🪟 ${grpCount}`;
-    bGrp.title = t('btnGroupTitle', { n: grpCount }, lang);
-    bGrp.addEventListener('click', () => openExtConstellation(item));
+    bGrp.title = selectMode
+      ? t('btnGroupSelectTitle', { n: grpCount }, lang)
+      : t('btnGroupTitle', { n: grpCount }, lang);
+    bGrp.addEventListener('click', () => {
+      if (selectMode) toggleConstellationSelection(item);
+      else openExtConstellation(item);
+    });
     acts.append(bGrp);
   }
 
@@ -956,12 +1208,22 @@ async function openExtConstellation(item) {
       cur.status = 'thawed';
       renderOv();
     };
-    const bAll = document.createElement('button');
-    bAll.className = 'sm primary';
-    bAll.textContent = t('btnOpenAllWin', { n: tabs.length }, lang);
-    bAll.onclick = async () => {
-      if (tabs.length > 15 && !confirm(t('confirmOpenAllWin', { n: tabs.length }, lang))) return;
-      await chrome.runtime.sendMessage({ type: 'OPEN_URLS_WINDOW', urls: tabs.map((tb) => tb.url), newWindow: true, background: false });
+    const restoreConstellation = async (sleepInactive) => {
+      if (!sleepInactive && tabs.length > 15 && !confirm(t('confirmOpenAllWin', { n: tabs.length }, lang))) return;
+      const r = await chrome.runtime.sendMessage({
+        type: 'OPEN_URLS_WINDOW',
+        tabs: tabs.map((tb) => ({
+          url: tb.url,
+          title: tb.title || tb.url,
+          pinned: !!tb.pinned,
+          groupTitle: tb.groupTitle || '',
+          groupColor: tb.groupColor || ''
+        })),
+        activeIndex: activeIdx,
+        newWindow: true,
+        sleepInactive: !!sleepInactive,
+        background: false
+      });
       for (const tb of tabs) {
         if (tb._companion && companionStatus && tb.numericId) {
           fetch(`${base}/api/item-action`, {
@@ -976,11 +1238,23 @@ async function openExtConstellation(item) {
         }
       }
       ov.classList.remove('show');
-      toast(t('toastConRestored', { n: tabs.length }, lang));
+      toast(
+        sleepInactive
+          ? t('toastConRestoredSleep', { t: r?.opened || tabs.length, s: r?.slept ?? Math.max(0, tabs.length - 1) }, lang)
+          : t('toastConRestored', { n: r?.opened || tabs.length }, lang)
+      );
       renderSidebar();
       renderMain();
     };
-    foot.append(bOne, bAll);
+    const bAllSleep = document.createElement('button');
+    bAllSleep.className = 'sm primary';
+    bAllSleep.textContent = t('btnConOpenSleep', { n: tabs.length }, lang);
+    bAllSleep.onclick = () => restoreConstellation(true);
+    const bAllFull = document.createElement('button');
+    bAllFull.className = 'sm';
+    bAllFull.textContent = t('btnConOpenFull', { n: tabs.length }, lang);
+    bAllFull.onclick = () => restoreConstellation(false);
+    foot.append(bOne, bAllSleep, bAllFull);
 
     box.append(head, strip, stage, foot);
     ov.appendChild(box);
@@ -1021,7 +1295,30 @@ function appendQueueControls(stageActions, list) {
   bNext.disabled = remaining === 0;
   bNext.addEventListener('click', activateNextGhost);
 
-  stageActions.append(bMode, bNext);
+  const bSelect = document.createElement('button');
+  bSelect.id = 'btnSelectMode';
+  bSelect.className = 'sm' + (selectMode ? ' primary' : '');
+  bSelect.textContent = selectMode ? t('btnSelectModeExit', {}, lang) : t('btnSelectMode', {}, lang);
+  bSelect.addEventListener('click', () => {
+    selectMode = !selectMode;
+    if (!selectMode) {
+      selectedIds.clear();
+      lastSelectedId = '';
+    }
+    renderMain();
+  });
+
+  const bAllOpen = document.createElement('button');
+  bAllOpen.className = 'sm';
+  bAllOpen.textContent = t('btnOpenAllSelect', {}, lang);
+  bAllOpen.disabled = list.length === 0;
+  bAllOpen.addEventListener('click', () => {
+    selectMode = true;
+    for (const it of list) selectedIds.add(it.id);
+    renderMain();
+  });
+
+  stageActions.append(bSelect, bAllOpen, bMode, bNext);
 
   if (openedIds.size > 0) {
     const bRst = document.createElement('button');
@@ -1441,6 +1738,13 @@ function renderMain() {
         const r = await chrome.runtime.sendMessage({ type: 'CONTEXT_SWAP', workspaceId: ws.id, freezeCurrent: false });
         toast(t('toastOpened', { n: r.opened || 0 }, lang));
       });
+      const bOpenSleep = document.createElement('button');
+      bOpenSleep.className = 'sm';
+      bOpenSleep.textContent = t('btnWsSleep', {}, lang);
+      bOpenSleep.addEventListener('click', async () => {
+        const r = await chrome.runtime.sendMessage({ type: 'CONTEXT_SWAP', workspaceId: ws.id, freezeCurrent: false, sleepInactive: true });
+        toast(t('toastConRestoredSleep', { t: r.opened || 0, s: r.slept ?? Math.max(0, (r.opened || 1) - 1) }, lang));
+      });
       const bView = document.createElement('button');
       bView.className = 'sm';
       bView.textContent = t('btnCardsShort', {}, lang);
@@ -1457,7 +1761,7 @@ function renderMain() {
         await deleteWorkspace(ws.id);
         refreshAll();
       });
-      acts.append(bSwap, bOpen, bView, bDel);
+      acts.append(bSwap, bOpenSleep, bOpen, bView, bDel);
       card.append(head, acts);
       grid.appendChild(card);
     }
@@ -1479,14 +1783,24 @@ function renderMain() {
       card.className = 'win-card';
       const dtStr = new Date(s.createdAt).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
       card.innerHTML = `<div class="win-head"><div><strong>🛡 ${dtStr}</strong><div style="font-size:12px;color:var(--muted)">${t('snapMeta', { w: s.windowCount, t: s.tabCount }, lang)}</div></div></div>`;
-      const bRest = document.createElement('button');
-      bRest.className = 'sm primary';
-      bRest.textContent = t('snapRestoreBtn', {}, lang);
-      bRest.addEventListener('click', async () => {
-        const r = await chrome.runtime.sendMessage({ type: 'RESTORE_SNAPSHOT', snapshot: s });
+      const snapActs = document.createElement('div');
+      snapActs.className = 'snap-acts';
+      const bRestSleep = document.createElement('button');
+      bRestSleep.className = 'sm primary';
+      bRestSleep.textContent = t('snapRestoreSleepBtn', {}, lang);
+      bRestSleep.addEventListener('click', async () => {
+        const r = await chrome.runtime.sendMessage({ type: 'RESTORE_SNAPSHOT', snapshot: s, sleepInactive: true });
+        toast(t('toastSnapRestoredSleep', { t: r.opened || 0, w: r.windows || s.windowCount || 1, s: r.slept || 0 }, lang));
+      });
+      const bRestFull = document.createElement('button');
+      bRestFull.className = 'sm';
+      bRestFull.textContent = t('snapRestoreFullBtn', {}, lang);
+      bRestFull.addEventListener('click', async () => {
+        const r = await chrome.runtime.sendMessage({ type: 'RESTORE_SNAPSHOT', snapshot: s, sleepInactive: false });
         toast(t('toastSnapRestored', { n: r.opened || 0 }, lang));
       });
-      card.appendChild(bRest);
+      snapActs.append(bRestSleep, bRestFull);
+      card.appendChild(snapActs);
       grid.appendChild(card);
     }
     container.appendChild(grid);
@@ -1593,6 +1907,9 @@ function renderMain() {
 
 function renderItemsContainer(container, items, groupByTime) {
   const lang = getLang(settings?.lang);
+  if (selectMode || selectedIds.size > 0) {
+    renderBatchBar(container, items, lang);
+  }
   if (!items.length) {
     container.innerHTML = `<div class="empty">${t('emptyGhosts', {}, lang)}</div>`;
     return;
@@ -1622,6 +1939,21 @@ function renderItemsContainer(container, items, groupByTime) {
     const div = document.createElement('div');
     div.className = 'divider';
     div.textContent = `${b} · ${groups[b].length}`;
+    if (selectMode) {
+      const grpItems = groups[b];
+      const allSel = grpItems.every((x) => selectedIds.has(x.id));
+      const gBtn = document.createElement('button');
+      gBtn.className = 'sm div-grp-btn';
+      gBtn.textContent = allSel ? t('btnGroupUnselect', {}, lang) : t('btnGroupSelect', {}, lang);
+      gBtn.addEventListener('click', () => {
+        for (const x of grpItems) {
+          if (allSel) selectedIds.delete(x.id);
+          else selectedIds.add(x.id);
+        }
+        renderMain();
+      });
+      div.appendChild(gBtn);
+    }
     container.appendChild(div);
     const wrap = document.createElement('div');
     wrap.className = wrapCls;
@@ -1833,6 +2165,16 @@ document.addEventListener('keydown', (e) => {
       return;
     }
     closeSidePanel();
+  }
+});
+
+chrome.runtime.onMessage?.addListener((msg) => {
+  if (msg?.type === 'ACTIVATE_SELECT_MODE') {
+    currentTab = 'ghost';
+    filter = { tag: '', workspaceId: '' };
+    selectMode = true;
+    renderSidebar();
+    renderMain();
   }
 });
 

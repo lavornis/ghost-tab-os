@@ -146,6 +146,7 @@ export async function putGhostTab(tabObj) {
         workspaceName: tabObj.workspaceName || existing.workspaceName || '',
         groupTitle: tabObj.groupTitle ?? existing.groupTitle ?? '',
         groupColor: tabObj.groupColor ?? existing.groupColor ?? '',
+        wasActive: tabObj.wasActive ?? existing.wasActive ?? false,
         tags: Array.from(new Set([...(existing.tags || []), ...(tabObj.tags || autoTagFor(tabObj.url, domain))])),
         frozenAt: now,
         visitCount: (existing.visitCount || 1) + 1
@@ -164,6 +165,7 @@ export async function putGhostTab(tabObj) {
         workspaceName: tabObj.workspaceName || '',
         groupTitle: tabObj.groupTitle || '',
         groupColor: tabObj.groupColor || '',
+        wasActive: !!tabObj.wasActive,
         tags: tabObj.tags || autoTagFor(tabObj.url, domain),
         pinned: !!tabObj.pinned,
         createdAt: now,

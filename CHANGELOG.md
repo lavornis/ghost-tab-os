@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.9.4 (2026-12-24) — Multi-Select Constellation Restore & Sleeping Zero-RAM Reopen
+
+- **Mehrfachauswahl & Sammel-Leiste (`extension/board.js`, `styles.css`, `i18n.js`):** Neuer Auswahl-Modus (`☑️ Auswählen` / `🪟 Alle öffnen…`) im Visual Board & Side Panel mit Klick-/Shift+Klick-Bereichswahl, `☑ Gruppe wählen` pro Zeitgruppe, Konstellations-Klick (`🪟 N`) und Sticky-Sammel-Leiste (*X Tabs · Y Fenster*, optional aus Ghost-Tabs entfernen).
+- **Schlafend öffnen vs. Voll laden (`extension/background.js`, `db.js`):** Neue `restoreWindowBatch()`-Engine merkt sich den jeweils aktiven Tab (`wasActive` / `active`) pro Fenster und stellt gewählte Konstellationen, Crash-Recovery-Snapshots und Workspaces wahlweise im **💤 Schlaf-Modus** (nur der aktive/selektierte Tab je Fenster geladen; übrige Tabs nativ `discarded` in Firefox bzw. sofort per `chrome.tabs.discard()` in Chromium/Comet) oder **🔥 komplett geladen** inklusive Chrome-Tab-Gruppen wieder her.
+- **Popup-Schnellzugriff (`extension/popup.html`, `popup.js`):** Neuer Button `♻️ Fenster / Auswahl öffnen (💤 0 MB)` öffnet das Visual Board direkt im Auswahl-Modus.
+
 ## v1.9.3 (2026-12-22) — Side-Panel Close Button (`✕`) & `Esc` Shortcut
 
 - **Side-Panel schließen (`extension/board.html`, `styles.css`, `board.js`, `i18n.js`):** Neuer `✕`-Schließen-Button (`#btnCloseSidePanel`) rechts in der Side-Panel-Topbar (nur im Side-Panel-Modus sichtbar) für Browser ohne native Side-Panel-Kopfzeile (z. B. Comet). Schließt nativ via `browser.sidebarAction.close()` (Firefox) bzw. `window.close()` (Chromium/Comet).
