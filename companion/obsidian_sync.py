@@ -91,6 +91,23 @@ def _domain_excluded(domain: str, excludes: list[str]) -> bool:
     return any(d == ex or d.endswith("." + ex) for ex in excludes)
 
 
+def _safe_write_text(path: Path, content: str) -> None:
+    """Writes UTF-8 text; falls back to atomic temp-file + os.replace on PermissionError (macOS provenance/TCC)."""
+    try:
+        path.write_text(content, encoding="utf-8")
+    except PermissionError:
+        tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+        try:
+            tmp.write_text(content, encoding="utf-8")
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except Exception:
+                pass
+            raise
+
+
 def sync_ghost_tabs_to_obsidian(
     vault_dir: Path | None = None,
     subfolder: str = "Ghost-Tabs",
@@ -109,12 +126,23 @@ def sync_ghost_tabs_to_obsidian(
     if resolved_vault not in out_dir.parents and out_dir != resolved_vault:
         return {"ok": False, "error": "Ungültiger Subfolder-Pfad (Path Traversal blockiert)"}
 
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    # Protective .gitignore inside Ghost-Tabs/ prevents accidental git push of private browsing history
-    gi = out_dir / ".gitignore"
-    if not gi.exists():
-        gi.write_text("# Keep private tab digests out of shared/public git vaults by default\n*.md\n!.gitignore\n", encoding="utf-8")
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        # Protective .gitignore inside Ghost-Tabs/ prevents accidental git push of private browsing history
+        gi = out_dir / ".gitignore"
+        if not gi.exists():
+            _safe_write_text(
+                gi,
+                "# Keep private tab digests out of shared/public git vaults by default\n*.md\n!.gitignore\n",
+            )
+    except PermissionError as exc:
+        return {
+            "ok": False,
+            "error": (
+                "Keine Schreibrechte für den Obsidian-Vault "
+                f"(macOS: Systemeinstellungen → Datenschutz & Sicherheit → Dateien & Ordner prüfen): {exc}"
+            ),
+        }
 
     cfg = load_config()
     exclude_domains = [d.strip().lower() for d in (cfg.get("obsidian_exclude_domains") or []) if d.strip()]
@@ -183,7 +211,16 @@ def sync_ghost_tabs_to_obsidian(
                 lines.append(f"  - *{snip}…*")
         lines.append("")
 
-    digest_path.write_text("\n".join(lines), encoding="utf-8")
+    try:
+        _safe_write_text(digest_path, "\n".join(lines))
+    except PermissionError as exc:
+        return {
+            "ok": False,
+            "error": (
+                "Keine Schreibrechte für den Obsidian-Vault "
+                f"(macOS: Systemeinstellungen → Datenschutz & Sicherheit → Dateien & Ordner prüfen): {exc}"
+            ),
+        }
 
     digests = sorted(out_dir.glob("Tab-Digest-*.md"), reverse=True)[:30]
     idx_lines = [
@@ -205,16 +242,27 @@ def sync_ghost_tabs_to_obsidian(
     for d in digests:
         idx_lines.append(f"- [[{d.stem}]]")
     idx_lines.append("")
-    index_path.write_text("\n".join(idx_lines), encoding="utf-8")
 
-    return {
+    index_updated = True
+    index_warning = ""
+    try:
+        _safe_write_text(index_path, "\n".join(idx_lines))
+    except PermissionError as exc:
+        index_updated = False
+        index_warning = str(exc)
+
+    result: dict[str, Any] = {
         "ok": True,
         "vault": str(resolved_vault),
         "file": str(digest_path),
         "tabs_exported": len(rows),
         "skipped_excluded_domains": skipped_private,
         "groups": len(by_group),
+        "index_updated": index_updated,
     }
+    if index_warning:
+        result["warning"] = f"Index-Datei übersprungen ({index_warning})"
+    return result
 
 
 if __name__ == "__main__":

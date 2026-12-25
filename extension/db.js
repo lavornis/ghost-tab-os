@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
   autoFreezeEnabled: false,  // Stage 2: capture screenshot + close tab into IndexedDB
   autoFreezeMinutes: 45,
   crashSnapshotMinutes: 10,
+  maxSnapshots: 50,
   captureScreenshots: true,
   keepPinned: true,
   keepAudible: true,
@@ -270,18 +271,30 @@ export async function deleteLiveThumb(tabId) {
   await txDone(tx);
 }
 
-// --- Crash-Recovery Auto-Snapshots (rolling last 12) ---
+// --- Crash-Recovery Auto-Snapshots (configurable rolling limit; pinned never auto-pruned) ---
 
-export async function saveCrashSnapshot(windowsData) {
+export async function saveCrashSnapshot(windowsData, opts = {}) {
+  const settings = await getSettings();
+  const maxKeep = Math.min(500, Math.max(10, Number(opts.maxSnapshots || settings.maxSnapshots || 50)));
   const db = await openDB();
   const tx = db.transaction('snapshots', 'readwrite');
   const store = tx.objectStore('snapshots');
   const now = Date.now();
-  const tabCount = windowsData.reduce((acc, w) => acc + w.tabs.length, 0);
-  store.put({ id: makeId('snap'), createdAt: now, windowCount: windowsData.length, tabCount, windows: windowsData });
+  const tabCount = windowsData.reduce((acc, w) => acc + (w.tabs || []).length, 0);
+  store.put({
+    id: makeId('snap'),
+    createdAt: now,
+    name: String(opts.name || '').trim(),
+    pinned: !!opts.pinned,
+    color: String(opts.color || '').trim(),
+    manual: !!opts.manual,
+    windowCount: windowsData.length,
+    tabCount,
+    windows: windowsData
+  });
   const all = await reqPromise(store.getAll());
-  all.sort((a, b) => b.createdAt - a.createdAt);
-  for (const old of all.slice(12)) store.delete(old.id);
+  const unpinned = all.filter((s) => !s.pinned).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  for (const old of unpinned.slice(maxKeep)) store.delete(old.id);
   await txDone(tx);
 }
 
@@ -289,7 +302,34 @@ export async function getCrashSnapshots() {
   const db = await openDB();
   const tx = db.transaction('snapshots', 'readonly');
   const all = await reqPromise(tx.objectStore('snapshots').getAll());
-  return all.sort((a, b) => b.createdAt - a.createdAt);
+  return all.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+export async function updateCrashSnapshot(snap) {
+  if (!snap?.id) return null;
+  const windows = Array.isArray(snap.windows) ? snap.windows.filter((w) => (w.tabs || []).length > 0) : [];
+  const next = {
+    ...snap,
+    name: String(snap.name || '').trim(),
+    pinned: !!snap.pinned,
+    color: String(snap.color || '').trim(),
+    manual: !!snap.manual,
+    windows,
+    windowCount: windows.length,
+    tabCount: windows.reduce((acc, w) => acc + (w.tabs || []).length, 0)
+  };
+  const db = await openDB();
+  const tx = db.transaction('snapshots', 'readwrite');
+  tx.objectStore('snapshots').put(next);
+  await txDone(tx);
+  return next;
+}
+
+export async function deleteCrashSnapshot(id) {
+  const db = await openDB();
+  const tx = db.transaction('snapshots', 'readwrite');
+  tx.objectStore('snapshots').delete(id);
+  await txDone(tx);
 }
 
 // --- Export / Import (JSON + Obsidian Markdown) ---

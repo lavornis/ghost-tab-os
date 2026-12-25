@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.9.5 (2026-12-25) — Session-Buddy Pro Master-Detail View, Unlimited Sleep Restore & Obsidian Sync Fix
+
+- **Session-Buddy-Master-Detail-Ansicht (`🛡 Sessions & Recovery` in `extension/board.js`, `styles.css`, `i18n.js`):** Chronologische Session-Liste links (*Dieser Browser*, Snapshots, Auto-Freeze-Tagesgruppen & Ghost-Tab-Stapel) + Detailansicht rechts mit klickbaren Fenster-Pills (`Fenster 1`, `Fenster 2`, …), umschaltbar zwischen **`☰ Liste`** und **`🃏 Karten`** (mit echten Vorschaubildern), Live-Filter, `Shift+Klick`-Bereichswahl, dynamischer Aktionsleiste (`⏸ Schlafend`, `☾ 100 % Schlaf`, `🔥 Alle laden`, `📋 Kopieren`, `🧹 Duplikate`, `⬇️ MD` / `⬇️ JSON`, `✏️` Umbenennen, `📌` Anpinnen, `🗑 Löschen`), **`＋ URLs`** (*Aus Text/URLs hinzufügen*) und **`Option+↑/↓`**-Sortieren.
+- **Zeitraum-Rückholung & Auto-Freeze-Fensterstruktur (`extension/background.js`, `board.js`):** 1-Klick-Buttons **`⏮ Heute`**, **`⏮ 24h`**, **`⏮ 7 Tage`** holen alle eingefrorenen Fenster-Konstellationen eines Zeitraums zurück. Auto-Freeze Stufe 2 erhält ab sofort die ursprüngliche Fensterstruktur pro Tag (`af_YYYY-MM-DD_w<windowId>`).
+- **100 % verlustfreies Unbegrenzt-Restore & `☾ 100 % Schlaf` (`extension/background.js`, `sleep.html`, `sleep.js`, `db.js`):** 80-Tab-Limit pro Fenster entfernt (`389+`-Sessions vollständig & verlustfrei via `openedUrls`-Tracking); neuer Modus `sleepAll` öffnet jedes Fenster über eine automatisch schließende 0-MB-Platzhalter-Seite (`sleep.html`), sodass selbst Front-Tabs erst bei Klick laden. Einstellbare Snapshot-Historie (`maxSnapshots`, Standard `50`, angepinnte Snapshots werden nie automatisch gelöscht) + Kontrast-Fix (`⏸`).
+- **Obsidian-Sync-Fix (`companion/obsidian_sync.py`):** Atomarer Schreib-Fallback (`_safe_write_text`) und fehlertolerante Behandlung der optionalen Index-Datei (`00-Ghost-Tab-Index.md`) verhindern HTTP-500-Fehler bei macOS-Provenance-/TCC-geschützten Bestandsdateien.
+
 ## v1.9.4 (2026-12-24) — Multi-Select Constellation Restore & Sleeping Zero-RAM Reopen
 
 - **Mehrfachauswahl & Sammel-Leiste (`extension/board.js`, `styles.css`, `i18n.js`):** Neuer Auswahl-Modus (`☑️ Auswählen` / `🪟 Alle öffnen…`) im Visual Board & Side Panel mit Klick-/Shift+Klick-Bereichswahl, `☑ Gruppe wählen` pro Zeitgruppe, Konstellations-Klick (`🪟 N`) und Sticky-Sammel-Leiste (*X Tabs · Y Fenster*, optional aus Ghost-Tabs entfernen).

@@ -7,6 +7,7 @@ import {
   timeBucketLocalized
 } from './i18n.js';
 import {
+  deleteCrashSnapshot,
   deleteGhostTab,
   deleteWorkspace,
   exportAsMarkdown,
@@ -20,7 +21,9 @@ import {
   importFullBackup,
   makeId,
   putWorkspace,
+  saveCrashSnapshot,
   saveSettings,
+  updateCrashSnapshot,
   updateGhostTab
 } from './db.js';
 
@@ -52,6 +55,16 @@ let selectMode = params.get('select') === '1';
 const selectedIds = new Set();
 let lastSelectedId = '';
 let popAfterBatchRestore = true;
+let sbSelectedSessionId = '';
+const sbSelectedLinkKeys = new Set();
+let sbLastLinkKey = '';
+let sbFilterQ = '';
+let sbCurrentSession = null;
+let sbViewMode = localStorage.getItem('gt_sb_view') === 'cards' ? 'cards' : 'list';
+let sbRangeFilter = '';
+let sbShowAddUrls = false;
+let sbAddUrlsDraft = '';
+let sbAddNameDraft = '';
 let domStatsRange = '24h';
 let domStatsSort = 'desc';
 let domStatsQuery = '';
@@ -720,8 +733,10 @@ async function restoreSelectedItems(items, { sleepInactive = true, popFromGhost 
   }
 
   if (popFromGhost) {
+    const openedSet = new Set(Array.isArray(res.openedUrls) ? res.openedUrls : []);
     const base = (settings?.companionUrl || 'http://127.0.0.1:4884').replace(/\/$/, '');
     for (const tb of items) {
+      if (openedSet.size > 0 && !openedSet.has(tb.url)) continue;
       const isCmp = tb._companion || String(tb.id || '').startsWith('cmp_');
       if (isCmp) {
         const numId = tb.numericId || Number(String(tb.id).replace(/^cmp_/, ''));
@@ -1770,40 +1785,7 @@ function renderMain() {
   }
 
   if (currentTab === 'snapshots') {
-    document.getElementById('stageTitle').textContent = t('snapTitle', {}, lang);
-    document.getElementById('stageSub').textContent = t('snapSub', {}, lang);
-    if (!snapshots.length) {
-      container.innerHTML = `<div class="empty">${t('snapEmpty', {}, lang)}</div>`;
-      return;
-    }
-    const grid = document.createElement('div');
-    grid.className = 'win-grid';
-    for (const s of snapshots) {
-      const card = document.createElement('div');
-      card.className = 'win-card';
-      const dtStr = new Date(s.createdAt).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
-      card.innerHTML = `<div class="win-head"><div><strong>🛡 ${dtStr}</strong><div style="font-size:12px;color:var(--muted)">${t('snapMeta', { w: s.windowCount, t: s.tabCount }, lang)}</div></div></div>`;
-      const snapActs = document.createElement('div');
-      snapActs.className = 'snap-acts';
-      const bRestSleep = document.createElement('button');
-      bRestSleep.className = 'sm primary';
-      bRestSleep.textContent = t('snapRestoreSleepBtn', {}, lang);
-      bRestSleep.addEventListener('click', async () => {
-        const r = await chrome.runtime.sendMessage({ type: 'RESTORE_SNAPSHOT', snapshot: s, sleepInactive: true });
-        toast(t('toastSnapRestoredSleep', { t: r.opened || 0, w: r.windows || s.windowCount || 1, s: r.slept || 0 }, lang));
-      });
-      const bRestFull = document.createElement('button');
-      bRestFull.className = 'sm';
-      bRestFull.textContent = t('snapRestoreFullBtn', {}, lang);
-      bRestFull.addEventListener('click', async () => {
-        const r = await chrome.runtime.sendMessage({ type: 'RESTORE_SNAPSHOT', snapshot: s, sleepInactive: false });
-        toast(t('toastSnapRestored', { n: r.opened || 0 }, lang));
-      });
-      snapActs.append(bRestSleep, bRestFull);
-      card.appendChild(snapActs);
-      grid.appendChild(card);
-    }
-    container.appendChild(grid);
+    renderSessionsExplorer(container, stageActions, lang);
     return;
   }
 
@@ -1827,6 +1809,7 @@ function renderMain() {
       <div><label>${t('setStage1Min', {}, lang)}</label><input type="number" id="sDiscardMin" min="2" max="720" value="${settings.softDiscardMinutes}" /></div>
       <label class="row-check"><input type="checkbox" id="sFreeze" ${settings.autoFreezeEnabled ? 'checked' : ''} /> ${t('setStage2Label', {}, lang)}</label>
       <div><label>${t('setStage2Min', {}, lang)}</label><input type="number" id="sFreezeMin" min="5" max="1440" value="${settings.autoFreezeMinutes}" /></div>
+      <div><label>${t('setMaxSnapsLabel', {}, lang)}</label><input type="number" id="sMaxSnaps" min="10" max="500" value="${settings.maxSnapshots || 50}" /></div>
       <label class="row-check"><input type="checkbox" id="sShots" ${settings.captureScreenshots ? 'checked' : ''} /> ${t('setShotsLabel', {}, lang)}</label>
       <label class="row-check"><input type="checkbox" id="sPin" ${settings.keepPinned ? 'checked' : ''} /> ${t('setPinLabel', {}, lang)}</label>
       <label class="row-check"><input type="checkbox" id="sAud" ${settings.keepAudible ? 'checked' : ''} /> ${t('setAudLabel', {}, lang)}</label>
@@ -1854,6 +1837,7 @@ function renderMain() {
         softDiscardMinutes: Math.max(2, Number(box.querySelector('#sDiscardMin').value) || 15),
         autoFreezeEnabled: box.querySelector('#sFreeze').checked,
         autoFreezeMinutes: Math.max(5, Number(box.querySelector('#sFreezeMin').value) || 45),
+        maxSnapshots: Math.min(500, Math.max(10, Number(box.querySelector('#sMaxSnaps').value) || 50)),
         captureScreenshots: box.querySelector('#sShots').checked,
         keepPinned: box.querySelector('#sPin').checked,
         keepAudible: box.querySelector('#sAud').checked,
@@ -1903,6 +1887,1073 @@ function renderMain() {
 
     box.querySelector('#sImpJson').addEventListener('click', () => document.getElementById('importFile').click());
   }
+}
+
+function sbRangeStartMs(key) {
+  const now = Date.now();
+  if (key === 'today') {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
+  if (key === '24h') return now - 24 * 3600 * 1000;
+  if (key === 'week') return now - 7 * 86400 * 1000;
+  return 0;
+}
+
+function buildSessionEntries(lang) {
+  const entries = [];
+  const locale = lang === 'de' ? 'de-DE' : 'en-US';
+  const base = (settings?.companionUrl || 'http://127.0.0.1:4884').replace(/\/$/, '');
+  const merged = getMergedGhosts();
+
+  // Optional 0) Time-range multi-window restore view (Heute / 24h / 7 Tage)
+  if (sbRangeFilter) {
+    const startMs = sbRangeStartMs(sbRangeFilter);
+    const inRange = merged.filter((it) => (it.frozenAt || 0) >= startMs);
+    const byWin = new Map();
+    for (const it of inRange) {
+      const k = constellationKeyFor(it);
+      if (!byWin.has(k)) byWin.set(k, []);
+      byWin.get(k).push(it);
+    }
+    const rWins = [];
+    let wCounter = 0;
+    for (const [k, list] of byWin.entries()) {
+      wCounter++;
+      const lbl = k === 'single'
+        ? t('sbSingleGhosts', {}, lang)
+        : (list[0].workspaceName || t('sbFolderLabel', { i: wCounter }, lang));
+      rWins.push({
+        label: lbl,
+        tabs: list.map((it) => ({
+          url: it.url,
+          title: it.title || it.url,
+          domain: it.domain || extractDomain(it.url),
+          favIconUrl: it.favIconUrl || '',
+          screenshot: it.screenshot || '',
+          pinned: !!it.pinned,
+          active: !!it.wasActive,
+          wasActive: !!it.wasActive,
+          groupTitle: it.groupTitle || '',
+          groupColor: it.groupColor || '',
+          sourceItem: it
+        }))
+      });
+    }
+    const rLabelKey = sbRangeFilter === 'today' ? 'sbRangeLabelToday' : sbRangeFilter === '24h' ? 'sbRangeLabel24h' : 'sbRangeLabelWeek';
+    entries.push({
+      id: `range:${sbRangeFilter}`,
+      kind: 'range',
+      title: `⏮ ${t(rLabelKey, {}, lang)}`,
+      sub: t('snapMeta', { w: rWins.length, t: inRange.length }, lang),
+      createdAt: Date.now(),
+      windows: rWins,
+      totalTabs: inRange.length,
+      rawRef: sbRangeFilter
+    });
+  }
+
+  // 1) Live Browser session
+  const liveByWin = new Map();
+  for (const tb of liveTabs) {
+    if (!tb.url || (!tb.url.startsWith('http://') && !tb.url.startsWith('https://'))) continue;
+    if (!liveByWin.has(tb.windowId)) liveByWin.set(tb.windowId, []);
+    liveByWin.get(tb.windowId).push(tb);
+  }
+  const liveWins = [];
+  let wNum = 0;
+  let liveCount = 0;
+  for (const [wid, wTabs] of liveByWin.entries()) {
+    wNum++;
+    liveCount += wTabs.length;
+    liveWins.push({
+      label: t('sbFolderLabel', { i: wNum }, lang),
+      windowId: wid,
+      tabs: wTabs.map((tb) => ({
+        url: tb.url,
+        title: tb.title || tb.url,
+        domain: extractDomain(tb.url),
+        favIconUrl: tb.favIconUrl || '',
+        pinned: !!tb.pinned,
+        active: !!tb.active,
+        wasActive: !!tb.active,
+        liveTabId: tb.id
+      }))
+    });
+  }
+  entries.push({
+    id: 'live',
+    kind: 'live',
+    title: t('sbThisBrowser', {}, lang),
+    sub: `${liveWins.length} · ${t('sbLinksCount', { n: liveCount }, lang)}`,
+    createdAt: Date.now(),
+    windows: liveWins,
+    totalTabs: liveCount,
+    rawRef: null
+  });
+
+  // 2) Crash-Recovery & Manual Snapshots (pinned first)
+  for (const s of snapshots) {
+    const dtStr = new Date(s.createdAt).toLocaleString(locale, {
+      day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+    });
+    const wins = (s.windows || []).map((w, idx) => ({
+      label: w.label || t('sbFolderLabel', { i: idx + 1 }, lang),
+      tabs: (w.tabs || []).map((tb) => {
+        const dom = extractDomain(tb.url);
+        return {
+          url: tb.url,
+          title: tb.title || tb.url,
+          domain: dom,
+          favIconUrl: companionStatus && dom ? `${base}/api/favicon?domain=${encodeURIComponent(dom)}` : '',
+          pinned: !!tb.pinned,
+          active: !!tb.active,
+          wasActive: !!tb.active
+        };
+      })
+    }));
+    const tCnt = wins.reduce((acc, w) => acc + w.tabs.length, 0);
+    const displayName = s.name ? `${s.name}` : dtStr;
+    entries.push({
+      id: `snap:${s.id}`,
+      kind: 'snapshot',
+      pinned: !!s.pinned,
+      title: `${s.pinned ? '📌 ' : (s.manual ? '💾 ' : '🛡 ')}${displayName}`,
+      sub: `${s.name ? dtStr + ' · ' : ''}${t('snapMeta', { w: wins.length, t: tCnt }, lang)}`,
+      createdAt: s.createdAt || 0,
+      windows: wins,
+      totalTabs: tCnt,
+      rawRef: s
+    });
+  }
+
+  // 3) Auto-Freeze Stage 2 grouped by day with preserved per-window folders + regular Ghost-Tab constellations
+  const afDays = new Map();
+  const byGrp = new Map();
+  for (const it of merged) {
+    const m = /^af_(\d{4}-\d{2}-\d{2})_w(.+)$/.exec(String(it.workspaceId || ''));
+    if (m) {
+      const ymd = m[1];
+      if (!afDays.has(ymd)) afDays.set(ymd, new Map());
+      const wMap = afDays.get(ymd);
+      if (!wMap.has(it.workspaceId)) wMap.set(it.workspaceId, []);
+      wMap.get(it.workspaceId).push(it);
+      continue;
+    }
+    const k = constellationKeyFor(it);
+    if (!byGrp.has(k)) byGrp.set(k, []);
+    byGrp.get(k).push(it);
+  }
+
+  const grpEntries = [];
+  for (const [ymd, wMap] of afDays.entries()) {
+    const wins = [];
+    let total = 0;
+    let newest = 0;
+    let wi = 0;
+    for (const [, wItems] of wMap.entries()) {
+      wi++;
+      total += wItems.length;
+      for (const x of wItems) newest = Math.max(newest, x.frozenAt || 0);
+      wins.push({
+        label: wItems[0]?.workspaceName || t('sbFolderLabel', { i: wi }, lang),
+        tabs: wItems.map((it) => ({
+          url: it.url,
+          title: it.title || it.url,
+          domain: it.domain || extractDomain(it.url),
+          favIconUrl: it.favIconUrl || '',
+          screenshot: it.screenshot || '',
+          pinned: !!it.pinned,
+          active: !!it.wasActive,
+          wasActive: !!it.wasActive,
+          groupTitle: it.groupTitle || '',
+          groupColor: it.groupColor || '',
+          sourceItem: it
+        }))
+      });
+    }
+    const [yy, mm, dd] = ymd.split('-');
+    const prettyDate = lang === 'de' ? `${dd}.${mm}.${yy}` : ymd;
+    grpEntries.push({
+      id: `afday:${ymd}`,
+      kind: 'ghost-group',
+      title: `🤖 Auto-Freeze · ${prettyDate}`,
+      sub: t('snapMeta', { w: wins.length, t: total }, lang),
+      createdAt: newest,
+      windows: wins,
+      totalTabs: total,
+      rawRef: `afday:${ymd}`
+    });
+  }
+
+  for (const [key, list] of byGrp.entries()) {
+    if (!list.length) continue;
+    const newest = list.reduce((m, x) => Math.max(m, x.frozenAt || 0), 0);
+    const label = key === 'single'
+      ? t('sbSingleGhosts', {}, lang)
+      : (list[0].workspaceName || list[0].domain || key);
+    grpEntries.push({
+      id: `grp:${key}`,
+      kind: 'ghost-group',
+      title: `👻 ${label}`,
+      sub: `${t('sbLinksCount', { n: list.length }, lang)} · ${fmtTime(newest)}`,
+      createdAt: newest,
+      windows: [{
+        label: label,
+        tabs: list.map((it) => ({
+          url: it.url,
+          title: it.title || it.url,
+          domain: it.domain || extractDomain(it.url),
+          favIconUrl: it.favIconUrl || '',
+          screenshot: it.screenshot || '',
+          pinned: !!it.pinned,
+          active: !!it.wasActive,
+          wasActive: !!it.wasActive,
+          groupTitle: it.groupTitle || '',
+          groupColor: it.groupColor || '',
+          sourceItem: it
+        }))
+      }],
+      totalTabs: list.length,
+      rawRef: key
+    });
+  }
+  grpEntries.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  entries.push(...grpEntries);
+  return entries;
+}
+
+function sbCollectPickedWindows(session, useSelection) {
+  const winSpecs = [];
+  let total = 0;
+  session.windows.forEach((w, wIdx) => {
+    const tabs = [];
+    let activeIndex = -1;
+    w.tabs.forEach((tb, tIdx) => {
+      const key = `${wIdx}:${tIdx}`;
+      if (useSelection && !sbSelectedLinkKeys.has(key)) return;
+      if (activeIndex < 0 && (tb.active || tb.wasActive)) activeIndex = tabs.length;
+      tabs.push({
+        url: tb.url,
+        title: tb.title || tb.url,
+        pinned: !!tb.pinned,
+        groupTitle: tb.groupTitle || '',
+        groupColor: tb.groupColor || '',
+        wasActive: !!tb.wasActive,
+        active: !!tb.active,
+        sourceItem: tb.sourceItem,
+        liveTabId: tb.liveTabId,
+        wIdx,
+        tIdx
+      });
+    });
+    if (tabs.length) {
+      winSpecs.push({ tabs, activeIndex: activeIndex >= 0 ? activeIndex : 0 });
+      total += tabs.length;
+    }
+  });
+  return { winSpecs, total };
+}
+
+async function sbReorderSnapshotSelection(direction) {
+  const session = sbCurrentSession;
+  if (!session || session.kind !== 'snapshot' || !session.rawRef || sbSelectedLinkKeys.size === 0) return;
+  const snap = structuredClone(session.rawRef);
+  const byWin = new Map();
+  for (const key of sbSelectedLinkKeys) {
+    const [wS, tS] = key.split(':');
+    const wIdx = Number(wS);
+    const tIdx = Number(tS);
+    if (!byWin.has(wIdx)) byWin.set(wIdx, []);
+    byWin.get(wIdx).push(tIdx);
+  }
+  let changed = false;
+  const nextKeys = new Set();
+  for (const [wIdx, idxs] of byWin.entries()) {
+    const win = snap.windows?.[wIdx];
+    if (!win?.tabs?.length) continue;
+    const selSet = new Set(idxs);
+    const tabs = win.tabs;
+    if (direction < 0) {
+      for (let i = 1; i < tabs.length; i++) {
+        if (selSet.has(i) && !selSet.has(i - 1)) {
+          [tabs[i - 1], tabs[i]] = [tabs[i], tabs[i - 1]];
+          selSet.delete(i);
+          selSet.add(i - 1);
+          changed = true;
+        }
+      }
+    } else {
+      for (let i = tabs.length - 2; i >= 0; i--) {
+        if (selSet.has(i) && !selSet.has(i + 1)) {
+          [tabs[i + 1], tabs[i]] = [tabs[i], tabs[i + 1]];
+          selSet.delete(i);
+          selSet.add(i + 1);
+          changed = true;
+        }
+      }
+    }
+    for (const ni of selSet) nextKeys.add(`${wIdx}:${ni}`);
+  }
+  if (!changed) return;
+  await updateCrashSnapshot(snap);
+  sbSelectedLinkKeys.clear();
+  for (const k of nextKeys) sbSelectedLinkKeys.add(k);
+  snapshots = await getCrashSnapshots();
+  renderMain();
+}
+
+function renderSessionsExplorer(container, stageActions, lang) {
+  document.getElementById('stageTitle').textContent = t('navSnapshots', {}, lang);
+  document.getElementById('stageSub').textContent = t('snapSub', {}, lang);
+
+  // Top bar: 1-click time-range restore pills (Heute / 24h / 7 Tage)
+  for (const [rk, labelKey] of [['today', 'sbRangeToday'], ['24h', 'sbRange24h'], ['week', 'sbRangeWeek']]) {
+    const rb = document.createElement('button');
+    rb.className = 'sm sb-range-pill' + (sbRangeFilter === rk && sbSelectedSessionId === `range:${rk}` ? ' active' : '');
+    rb.textContent = t(labelKey, {}, lang);
+    rb.addEventListener('click', () => {
+      if (sbRangeFilter === rk && sbSelectedSessionId === `range:${rk}`) {
+        sbRangeFilter = '';
+        sbSelectedSessionId = '';
+      } else {
+        sbRangeFilter = rk;
+        sbSelectedSessionId = `range:${rk}`;
+      }
+      sbSelectedLinkKeys.clear();
+      sbLastLinkKey = '';
+      renderMain();
+    });
+    stageActions.appendChild(rb);
+  }
+
+  const bAddUrls = document.createElement('button');
+  bAddUrls.className = 'sm' + (sbShowAddUrls ? ' primary' : '');
+  bAddUrls.textContent = t('sbAddUrlsBtn', {}, lang);
+  bAddUrls.title = t('sbAddUrlsTitle', {}, lang);
+  bAddUrls.addEventListener('click', () => {
+    sbShowAddUrls = !sbShowAddUrls;
+    renderMain();
+  });
+  stageActions.appendChild(bAddUrls);
+
+  const bSnapNow = document.createElement('button');
+  bSnapNow.className = 'sm';
+  bSnapNow.textContent = t('sbSaveSnapBtn', {}, lang);
+  bSnapNow.addEventListener('click', async () => {
+    const wins = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
+    const data = wins
+      .map((w) => ({
+        tabs: (w.tabs || [])
+          .filter((tb) => tb.url && (tb.url.startsWith('http://') || tb.url.startsWith('https://')))
+          .map((tb) => ({ url: tb.url, title: tb.title || '', pinned: !!tb.pinned, active: !!tb.active }))
+      }))
+      .filter((w) => w.tabs.length > 0);
+    if (data.length) {
+      await saveCrashSnapshot(data, { manual: true });
+      const savedCnt = data.reduce((a, w) => a + w.tabs.length, 0);
+      toast(t('toastSnapAll', { s: savedCnt, w: data.length }, lang));
+      snapshots = await getCrashSnapshots();
+      const newest = snapshots.filter((x) => !x.pinned).sort((a, b) => b.createdAt - a.createdAt)[0] || snapshots[0];
+      sbSelectedSessionId = `snap:${newest?.id || ''}`;
+      sbSelectedLinkKeys.clear();
+      renderSidebar();
+      renderMain();
+    }
+  });
+  stageActions.appendChild(bSnapNow);
+
+  const entries = buildSessionEntries(lang);
+  let active = entries.find((e) => e.id === sbSelectedSessionId);
+  if (!active) {
+    active = entries.find((e) => e.kind === 'snapshot') || entries.find((e) => e.kind === 'ghost-group') || entries[0];
+    sbSelectedSessionId = active?.id || 'live';
+    sbSelectedLinkKeys.clear();
+    sbLastLinkKey = '';
+  }
+  sbCurrentSession = active || null;
+
+  const explorer = document.createElement('div');
+  explorer.className = 'sb-explorer';
+
+  // Left Master Pane
+  const master = document.createElement('div');
+  master.className = 'sb-master';
+
+  const secLive = document.createElement('div');
+  secLive.className = 'sb-master-sec';
+  secLive.textContent = t('sbLiveSection', {}, lang);
+  master.appendChild(secLive);
+
+  const addEntryBtn = (entry) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sb-sess-item' + (entry.id === active?.id ? ' active' : '');
+    const ttl = document.createElement('div');
+    ttl.className = 'sb-sess-title';
+    ttl.textContent = entry.title;
+    const sub = document.createElement('div');
+    sub.className = 'sb-sess-sub';
+    sub.textContent = entry.sub;
+    btn.append(ttl, sub);
+    btn.addEventListener('click', () => {
+      sbSelectedSessionId = entry.id;
+      sbSelectedLinkKeys.clear();
+      sbLastLinkKey = '';
+      sbFilterQ = '';
+      renderMain();
+    });
+    master.appendChild(btn);
+  };
+
+  for (const e of entries.filter((x) => x.kind === 'live')) addEntryBtn(e);
+
+  const savedEntries = entries.filter((x) => x.kind !== 'live');
+  if (savedEntries.length) {
+    const secSaved = document.createElement('div');
+    secSaved.className = 'sb-master-sec';
+    secSaved.textContent = t('sbSavedSection', {}, lang);
+    master.appendChild(secSaved);
+    for (const e of savedEntries) addEntryBtn(e);
+  }
+
+  // Right Detail Pane
+  const detail = document.createElement('div');
+  detail.className = 'sb-detail';
+  if (!active) {
+    detail.innerHTML = `<div class="empty">${t('snapEmpty', {}, lang)}</div>`;
+    explorer.append(master, detail);
+    container.appendChild(explorer);
+    return;
+  }
+
+  // Drop stale selection keys
+  for (const k of [...sbSelectedLinkKeys]) {
+    const [wS, tS] = k.split(':');
+    if (!active.windows[Number(wS)]?.tabs?.[Number(tS)]) sbSelectedLinkKeys.delete(k);
+  }
+
+  const hasSel = sbSelectedLinkKeys.size > 0;
+  const head = document.createElement('div');
+  head.className = 'sb-detail-head' + (hasSel ? ' has-sel' : '');
+
+  const dhLeft = document.createElement('div');
+  dhLeft.className = 'sb-dh-left';
+  if (hasSel) {
+    const ttl = document.createElement('span');
+    ttl.className = 'sb-dh-title';
+    ttl.textContent = t('sbSelectedCount', { n: sbSelectedLinkKeys.size }, lang);
+    const clr = document.createElement('button');
+    clr.className = 'sm';
+    clr.textContent = '✕';
+    clr.addEventListener('click', () => {
+      sbSelectedLinkKeys.clear();
+      sbLastLinkKey = '';
+      renderMain();
+    });
+    dhLeft.append(ttl, clr);
+  } else {
+    const box = document.createElement('div');
+    const ttl = document.createElement('div');
+    ttl.className = 'sb-dh-title';
+    ttl.textContent = active.title;
+    const sub = document.createElement('div');
+    sub.className = 'sb-dh-sub';
+    sub.textContent = `${active.windows.length} · ${t('sbLinksCount', { n: active.totalTabs }, lang)}`;
+    box.append(ttl, sub);
+    dhLeft.appendChild(box);
+  }
+
+  const dhActs = document.createElement('div');
+  dhActs.className = 'sb-dh-acts';
+
+  const openSession = async ({ sleepInactive = true, sleepAll = false, useSelection = false } = {}) => {
+    const { winSpecs, total } = sbCollectPickedWindows(active, useSelection);
+    if (!total) return;
+    if (!sleepInactive && !sleepAll && total > 20 && !confirm(t('confirmBatchFull', { n: total, w: winSpecs.length }, lang))) return;
+    const r = await chrome.runtime.sendMessage({
+      type: 'RESTORE_WINDOW_BATCH',
+      windows: winSpecs.map((w, idx) => ({
+        label: active.windows[w.tabs[0]?.wIdx ?? idx]?.label || active.title,
+        tabs: w.tabs.map((tb) => ({
+          url: tb.url,
+          title: tb.title,
+          pinned: tb.pinned,
+          groupTitle: tb.groupTitle,
+          groupColor: tb.groupColor,
+          wasActive: tb.wasActive,
+          active: tb.active
+        })),
+        activeIndex: w.activeIndex
+      })),
+      sleepInactive: !!sleepInactive,
+      sleepAll: !!sleepAll,
+      focusLast: true
+    });
+    toast(
+      (sleepInactive || sleepAll)
+        ? t('toastBatchRestoredSleep', { t: r?.openedTabs || total, w: r?.openedWindows || winSpecs.length, s: r?.sleptTabs || 0 }, lang)
+        : t('toastBatchRestoredFull', { t: r?.openedTabs || total, w: r?.openedWindows || winSpecs.length }, lang)
+    );
+  };
+
+  const dedupeSession = async () => {
+    const seen = new Set();
+    let removed = 0;
+    if (active.kind === 'snapshot' && active.rawRef) {
+      const snap = structuredClone(active.rawRef);
+      snap.windows = (snap.windows || []).map((w) => ({
+        ...w,
+        tabs: (w.tabs || []).filter((tb) => {
+          const norm = String(tb.url || '').replace(/#.*$/, '');
+          if (seen.has(norm)) { removed++; return false; }
+          seen.add(norm);
+          return true;
+        })
+      })).filter((w) => w.tabs.length > 0);
+      if (removed > 0) {
+        await updateCrashSnapshot(snap);
+        snapshots = await getCrashSnapshots();
+      }
+    } else if (active.kind === 'ghost-group' || active.kind === 'range') {
+      for (const w of active.windows) {
+        for (const tb of w.tabs) {
+          const norm = String(tb.url || '').replace(/#.*$/, '');
+          if (seen.has(norm)) {
+            removed++;
+            const it = tb.sourceItem;
+            if (it && !it._companion) {
+              await deleteGhostTab(it.id);
+              ghosts = ghosts.filter((g) => g.id !== it.id);
+            } else if (it && companionStatus && it.numericId) {
+              const base = (settings?.companionUrl || 'http://127.0.0.1:4884').replace(/\/$/, '');
+              fetch(`${base}/api/item-action`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: it.numericId, action: 'trashed' })
+              }).catch(() => {});
+              companionGhosts = companionGhosts.filter((c) => c.id !== it.id);
+            }
+          } else {
+            seen.add(norm);
+          }
+        }
+      }
+    }
+    toast(removed > 0 ? t('sbDedupToast', { n: removed }, lang) : t('sbDedupNone', {}, lang));
+    if (removed > 0) {
+      sbSelectedLinkKeys.clear();
+      renderSidebar();
+      renderMain();
+    }
+  };
+
+  const exportSession = (fmt, useSelection) => {
+    const { winSpecs } = sbCollectPickedWindows(active, useSelection);
+    if (!winSpecs.length) return;
+    const slug = (active.title || 'session').replace(/[^\w-]+/g, '_').slice(0, 40) || 'session';
+    if (fmt === 'json') {
+      const payload = {
+        name: active.title,
+        exportedAt: new Date().toISOString(),
+        windows: winSpecs.map((w, idx) => ({
+          label: active.windows[w.tabs[0]?.wIdx ?? idx]?.label || `Window ${idx + 1}`,
+          tabs: w.tabs.map((tb) => ({ url: tb.url, title: tb.title, pinned: !!tb.pinned }))
+        }))
+      };
+      downloadFile(`${slug}.json`, JSON.stringify(payload, null, 2), 'application/json');
+    } else {
+      const lines = [`# ${active.title}`, ''];
+      winSpecs.forEach((w, idx) => {
+        const wLbl = active.windows[w.tabs[0]?.wIdx ?? idx]?.label || `Window ${idx + 1}`;
+        lines.push(`## ${wLbl} (${w.tabs.length})`);
+        for (const tb of w.tabs) {
+          lines.push(`- [${String(tb.title || tb.url).replace(/[\[\]]/g, '')}](${tb.url})`);
+        }
+        lines.push('');
+      });
+      downloadFile(`${slug}.md`, lines.join('\n'), 'text/markdown');
+    }
+  };
+
+  const copyLinks = async (useSelection) => {
+    const { winSpecs } = sbCollectPickedWindows(active, useSelection);
+    const urls = winSpecs.flatMap((w) => w.tabs.map((tb) => tb.url));
+    if (!urls.length) return;
+    try {
+      await navigator.clipboard.writeText(urls.join('\n'));
+      toast(t('sbCopiedToast', { n: urls.length }, lang));
+    } catch {
+      toast('❌ Clipboard blocked');
+    }
+  };
+
+  const deleteLinks = async (useSelection) => {
+    if (!useSelection && active.kind === 'snapshot' && active.rawRef) {
+      if (!confirm(t('sbDeleteSnapConfirm', {}, lang))) return;
+      await deleteCrashSnapshot(active.rawRef.id);
+      snapshots = await getCrashSnapshots();
+      sbSelectedSessionId = '';
+      sbSelectedLinkKeys.clear();
+      renderSidebar();
+      renderMain();
+      return;
+    }
+    const { winSpecs, total } = sbCollectPickedWindows(active, useSelection);
+    if (!total) return;
+    if (active.kind === 'snapshot' && active.rawRef) {
+      const snap = structuredClone(active.rawRef);
+      const delSet = new Set(sbSelectedLinkKeys);
+      snap.windows = (snap.windows || []).map((w, wIdx) => ({
+        ...w,
+        tabs: (w.tabs || []).filter((_, tIdx) => !delSet.has(`${wIdx}:${tIdx}`))
+      })).filter((w) => w.tabs.length > 0);
+      if (!snap.windows.length) await deleteCrashSnapshot(snap.id);
+      else await updateCrashSnapshot(snap);
+      snapshots = await getCrashSnapshots();
+    } else if (active.kind === 'ghost-group') {
+      for (const w of winSpecs) {
+        for (const tb of w.tabs) {
+          const it = tb.sourceItem;
+          if (!it) continue;
+          if (!it._companion) {
+            await deleteGhostTab(it.id);
+            ghosts = ghosts.filter((g) => g.id !== it.id);
+          } else if (companionStatus && it.numericId) {
+            const base = (settings?.companionUrl || 'http://127.0.0.1:4884').replace(/\/$/, '');
+            fetch(`${base}/api/item-action`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: it.numericId, action: 'trashed' })
+            }).catch(() => {});
+            companionGhosts = companionGhosts.filter((c) => c.id !== it.id);
+          }
+        }
+      }
+    } else if (active.kind === 'live') {
+      const ids = winSpecs.flatMap((w) => w.tabs.map((tb) => tb.liveTabId)).filter(Boolean);
+      if (ids.length) await chrome.tabs.remove(ids);
+      liveTabs = await chrome.tabs.query({});
+    }
+    sbSelectedLinkKeys.clear();
+    sbLastLinkKey = '';
+    toast(t('sbDeletedToast', { n: total }, lang));
+    renderSidebar();
+    renderMain();
+  };
+
+  // View toggle: Liste | Karten
+  const vSeg = document.createElement('div');
+  vSeg.className = 'seg sb-view-seg';
+  const bvList = document.createElement('button');
+  bvList.className = sbViewMode === 'list' ? 'active' : '';
+  bvList.textContent = t('sbViewList', {}, lang);
+  bvList.addEventListener('click', () => {
+    sbViewMode = 'list';
+    localStorage.setItem('gt_sb_view', 'list');
+    renderMain();
+  });
+  const bvCards = document.createElement('button');
+  bvCards.className = sbViewMode === 'cards' ? 'active' : '';
+  bvCards.textContent = t('sbViewCards', {}, lang);
+  bvCards.addEventListener('click', () => {
+    sbViewMode = 'cards';
+    localStorage.setItem('gt_sb_view', 'cards');
+    renderMain();
+  });
+  vSeg.append(bvList, bvCards);
+  dhActs.appendChild(vSeg);
+
+  if (active.kind === 'live' && !hasSel) {
+    const bSave = document.createElement('button');
+    bSave.className = 'sm primary';
+    bSave.textContent = t('sbSaveSnapBtn', {}, lang);
+    bSave.addEventListener('click', () => bSnapNow.click());
+    dhActs.appendChild(bSave);
+  } else {
+    const bSleep = document.createElement('button');
+    bSleep.className = 'sm primary';
+    bSleep.textContent = t('btnRestoreSleep', {}, lang);
+    bSleep.addEventListener('click', () => openSession({ sleepInactive: true, sleepAll: false, useSelection: hasSel }));
+    const bSleepAll = document.createElement('button');
+    bSleepAll.className = 'sm';
+    bSleepAll.textContent = t('sbSleepAllBtn', {}, lang);
+    bSleepAll.title = t('sbSleepAllTitle', {}, lang);
+    bSleepAll.addEventListener('click', () => openSession({ sleepInactive: true, sleepAll: true, useSelection: hasSel }));
+    const bFull = document.createElement('button');
+    bFull.className = 'sm';
+    bFull.textContent = t('btnRestoreFull', {}, lang);
+    bFull.addEventListener('click', () => openSession({ sleepInactive: false, sleepAll: false, useSelection: hasSel }));
+    dhActs.append(bSleep, bSleepAll, bFull);
+  }
+
+  const bCopy = document.createElement('button');
+  bCopy.className = 'sm';
+  bCopy.textContent = t('sbCopyBtn', {}, lang);
+  bCopy.addEventListener('click', () => copyLinks(hasSel));
+  dhActs.appendChild(bCopy);
+
+  if (active.kind !== 'live') {
+    const bDedup = document.createElement('button');
+    bDedup.className = 'sm';
+    bDedup.textContent = t('sbDedupBtn', {}, lang);
+    bDedup.addEventListener('click', dedupeSession);
+    dhActs.appendChild(bDedup);
+  }
+
+  const bExpMd = document.createElement('button');
+  bExpMd.className = 'sm';
+  bExpMd.textContent = '⬇️ MD';
+  bExpMd.addEventListener('click', () => exportSession('md', hasSel));
+  const bExpJson = document.createElement('button');
+  bExpJson.className = 'sm';
+  bExpJson.textContent = '⬇️ JSON';
+  bExpJson.addEventListener('click', () => exportSession('json', hasSel));
+  dhActs.append(bExpMd, bExpJson);
+
+  if (!hasSel && active.kind === 'snapshot' && active.rawRef) {
+    const bRen = document.createElement('button');
+    bRen.className = 'sm';
+    bRen.textContent = '✏️';
+    bRen.title = t('sbRenameTitle', {}, lang);
+    bRen.addEventListener('click', async () => {
+      const val = prompt(t('sbRenamePrompt', {}, lang), active.rawRef.name || '');
+      if (val === null) return;
+      await updateCrashSnapshot({ ...active.rawRef, name: val.trim() });
+      snapshots = await getCrashSnapshots();
+      renderMain();
+    });
+    const bPin = document.createElement('button');
+    bPin.className = 'sm' + (active.rawRef.pinned ? ' primary' : '');
+    bPin.textContent = '📌';
+    bPin.title = t('sbPinTitle', {}, lang);
+    bPin.addEventListener('click', async () => {
+      await updateCrashSnapshot({ ...active.rawRef, pinned: !active.rawRef.pinned });
+      snapshots = await getCrashSnapshots();
+      renderMain();
+    });
+    dhActs.append(bRen, bPin);
+  }
+
+  if (hasSel || active.kind === 'snapshot') {
+    const bDel = document.createElement('button');
+    bDel.className = 'sm danger';
+    bDel.textContent = hasSel ? t('sbDeleteBtn', {}, lang) : '🗑';
+    bDel.addEventListener('click', () => deleteLinks(hasSel));
+    dhActs.appendChild(bDel);
+  }
+
+  head.append(dhLeft, dhActs);
+  detail.appendChild(head);
+
+  // Optional inline "Add from text / URLs" drawer
+  if (sbShowAddUrls) {
+    const addBox = document.createElement('div');
+    addBox.className = 'sb-add-box';
+    const nameInp = document.createElement('input');
+    nameInp.type = 'text';
+    nameInp.className = 'sb-filter-inp';
+    nameInp.placeholder = t('sbAddUrlsNamePh', {}, lang);
+    nameInp.value = sbAddNameDraft;
+    nameInp.addEventListener('input', () => { sbAddNameDraft = nameInp.value; });
+    const ta = document.createElement('textarea');
+    ta.rows = 4;
+    ta.placeholder = t('sbAddUrlsPh', {}, lang);
+    ta.value = sbAddUrlsDraft;
+    ta.addEventListener('input', () => { sbAddUrlsDraft = ta.value; });
+    const rowBtns = document.createElement('div');
+    rowBtns.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
+    const bCancel = document.createElement('button');
+    bCancel.className = 'sm';
+    bCancel.textContent = '✕';
+    bCancel.addEventListener('click', () => { sbShowAddUrls = false; renderMain(); });
+    const bSubmit = document.createElement('button');
+    bSubmit.className = 'sm primary';
+    bSubmit.textContent = t('sbAddUrlsSubmit', {}, lang);
+    bSubmit.addEventListener('click', async () => {
+      const rawMatches = sbAddUrlsDraft.match(/https?:\/\/[^\s"'<>)\]]+/gi) || [];
+      const uniq = Array.from(new Set(rawMatches.map((u) => u.replace(/[.,;]+$/, ''))));
+      if (!uniq.length) {
+        toast(t('sbAddUrlsNone', {}, lang));
+        return;
+      }
+      const newTabs = uniq.map((url) => ({ url, title: extractDomain(url) || url, pinned: false, active: false }));
+      if (active.kind === 'snapshot' && active.rawRef && !sbAddNameDraft.trim()) {
+        const snap = structuredClone(active.rawRef);
+        snap.windows = [...(snap.windows || []), { label: `URLs (${newTabs.length})`, tabs: newTabs }];
+        await updateCrashSnapshot(snap);
+      } else {
+        await saveCrashSnapshot([{ label: sbAddNameDraft.trim() || `URLs (${newTabs.length})`, tabs: newTabs }], {
+          name: sbAddNameDraft.trim(),
+          manual: true
+        });
+      }
+      snapshots = await getCrashSnapshots();
+      if (!(active.kind === 'snapshot' && !sbAddNameDraft.trim())) {
+        const newest = snapshots.filter((x) => !x.pinned).sort((a, b) => b.createdAt - a.createdAt)[0] || snapshots[0];
+        if (newest) sbSelectedSessionId = `snap:${newest.id}`;
+      }
+      sbAddUrlsDraft = '';
+      sbAddNameDraft = '';
+      sbShowAddUrls = false;
+      toast(t('sbAddUrlsDone', { n: uniq.length }, lang));
+      renderSidebar();
+      renderMain();
+    });
+    rowBtns.append(bCancel, bSubmit);
+    if (!(active.kind === 'snapshot' && active.rawRef)) addBox.appendChild(nameInp);
+    addBox.append(ta, rowBtns);
+    detail.appendChild(addBox);
+  }
+
+  // Filter input
+  const fWrap = document.createElement('div');
+  fWrap.className = 'sb-filter-wrap';
+  const fInp = document.createElement('input');
+  fInp.type = 'search';
+  fInp.className = 'sb-filter-inp';
+  fInp.placeholder = t('sbFilterPh', {}, lang);
+  fInp.value = sbFilterQ;
+  fInp.addEventListener('input', () => {
+    sbFilterQ = fInp.value;
+    const pos = fInp.selectionStart;
+    renderMain();
+    const nf = document.querySelector('.sb-filter-inp');
+    if (nf) {
+      nf.focus();
+      try { nf.setSelectionRange(pos, pos); } catch {}
+    }
+  });
+  fWrap.appendChild(fInp);
+  if (active.kind === 'snapshot' && hasSel) {
+    const hint = document.createElement('span');
+    hint.className = 'sb-hint';
+    hint.textContent = t('sbReorderHint', {}, lang);
+    fWrap.appendChild(hint);
+  }
+  detail.appendChild(fWrap);
+
+  // Folders & compact link rows
+  const foldersWrap = document.createElement('div');
+  foldersWrap.className = 'sb-folders';
+  const qLow = sbFilterQ.trim().toLowerCase();
+  const visibleFlatKeys = [];
+  let renderedCount = 0;
+
+  active.windows.forEach((w, wIdx) => {
+    const matches = [];
+    w.tabs.forEach((tb, tIdx) => {
+      if (qLow && !`${tb.title} ${tb.url} ${tb.domain}`.toLowerCase().includes(qLow)) return;
+      matches.push({ tb, tIdx, key: `${wIdx}:${tIdx}` });
+    });
+    if (!matches.length) return;
+    renderedCount += matches.length;
+    for (const m of matches) visibleFlatKeys.push(m.key);
+
+    const fBox = document.createElement('div');
+    const fHead = document.createElement('div');
+    fHead.className = 'sb-folder-head';
+
+    const selInWin = matches.filter((m) => sbSelectedLinkKeys.has(m.key)).length;
+    const allInWin = selInWin === matches.length;
+    const fLeft = document.createElement('div');
+    fLeft.className = 'sb-folder-left';
+    const fPill = document.createElement('button');
+    fPill.type = 'button';
+    fPill.className = 'sb-folder-pill' + (allInWin ? ' all-sel' : selInWin > 0 ? ' part-sel' : '');
+    fPill.textContent = `${allInWin ? '☑' : '☐'} ${w.label}`;
+    fPill.addEventListener('click', () => {
+      for (const m of matches) {
+        if (allInWin) sbSelectedLinkKeys.delete(m.key);
+        else sbSelectedLinkKeys.add(m.key);
+      }
+      renderMain();
+    });
+    const fCnt = document.createElement('span');
+    fCnt.className = 'sb-folder-cnt';
+    fCnt.textContent = t('sbLinksCount', { n: matches.length }, lang);
+    fLeft.append(fPill, fCnt);
+
+    const fActs = document.createElement('div');
+    fActs.className = 'sb-folder-acts';
+    const bwSleep = document.createElement('button');
+    bwSleep.className = 'sm';
+    bwSleep.textContent = '⏸';
+    bwSleep.title = t('sbOpenWinSleepTitle', {}, lang);
+    bwSleep.addEventListener('click', async () => {
+      const r = await chrome.runtime.sendMessage({
+        type: 'RESTORE_WINDOW_BATCH',
+        windows: [{ tabs: matches.map((m) => ({ url: m.tb.url, title: m.tb.title, pinned: m.tb.pinned, groupTitle: m.tb.groupTitle, groupColor: m.tb.groupColor, wasActive: m.tb.wasActive, active: m.tb.active })) }],
+        sleepInactive: true,
+        focusLast: true
+      });
+      toast(t('toastBatchRestoredSleep', { t: r?.openedTabs || matches.length, w: 1, s: r?.sleptTabs || 0 }, lang));
+    });
+    const bwSleepAll = document.createElement('button');
+    bwSleepAll.className = 'sm';
+    bwSleepAll.textContent = '☾';
+    bwSleepAll.title = t('sbSleepAllTitle', {}, lang);
+    bwSleepAll.addEventListener('click', async () => {
+      const r = await chrome.runtime.sendMessage({
+        type: 'RESTORE_WINDOW_BATCH',
+        windows: [{ label: w.label, tabs: matches.map((m) => ({ url: m.tb.url, title: m.tb.title, pinned: m.tb.pinned, groupTitle: m.tb.groupTitle, groupColor: m.tb.groupColor, wasActive: m.tb.wasActive, active: m.tb.active })) }],
+        sleepInactive: true,
+        sleepAll: true,
+        focusLast: true
+      });
+      toast(t('toastBatchRestoredSleep', { t: r?.openedTabs || matches.length, w: 1, s: r?.sleptTabs || 0 }, lang));
+    });
+    const bwFull = document.createElement('button');
+    bwFull.className = 'sm';
+    bwFull.textContent = '🔥';
+    bwFull.title = t('sbOpenWinFullTitle', {}, lang);
+    bwFull.addEventListener('click', async () => {
+      const r = await chrome.runtime.sendMessage({
+        type: 'RESTORE_WINDOW_BATCH',
+        windows: [{ label: w.label, tabs: matches.map((m) => ({ url: m.tb.url, title: m.tb.title, pinned: m.tb.pinned, groupTitle: m.tb.groupTitle, groupColor: m.tb.groupColor, wasActive: m.tb.wasActive, active: m.tb.active })) }],
+        sleepInactive: false,
+        focusLast: true
+      });
+      toast(t('toastBatchRestoredFull', { t: r?.openedTabs || matches.length, w: 1 }, lang));
+    });
+    fActs.append(bwSleep, bwSleepAll, bwFull);
+    fHead.append(fLeft, fActs);
+    fBox.appendChild(fHead);
+
+    const toggleRowSel = (key, shiftKey) => {
+      if (shiftKey && sbLastLinkKey && visibleFlatKeys.length) {
+        const a = visibleFlatKeys.indexOf(sbLastLinkKey);
+        const b = visibleFlatKeys.indexOf(key);
+        if (a >= 0 && b >= 0) {
+          const [lo, hi] = a <= b ? [a, b] : [b, a];
+          const turnOn = !sbSelectedLinkKeys.has(key);
+          for (let i = lo; i <= hi; i++) {
+            if (turnOn) sbSelectedLinkKeys.add(visibleFlatKeys[i]);
+            else sbSelectedLinkKeys.delete(visibleFlatKeys[i]);
+          }
+          sbLastLinkKey = key;
+          renderMain();
+          return;
+        }
+      }
+      if (sbSelectedLinkKeys.has(key)) sbSelectedLinkKeys.delete(key);
+      else sbSelectedLinkKeys.add(key);
+      sbLastLinkKey = key;
+      renderMain();
+    };
+
+    if (sbViewMode === 'cards') {
+      const thumbByUrl = new Map();
+      for (const g of [...allLocalGhosts, ...companionGhosts]) {
+        if (g.url && g.screenshot && !thumbByUrl.has(g.url)) thumbByUrl.set(g.url, g.screenshot);
+      }
+      const gridEl = document.createElement('div');
+      gridEl.className = 'sb-cards-grid';
+      for (const { tb, key } of matches) {
+        const isSel = sbSelectedLinkKeys.has(key);
+        const card = document.createElement('div');
+        card.className = 'sb-vcard' + (isSel ? ' is-selected' : '');
+        const shot = tb.screenshot || thumbByUrl.get(tb.url) || ytThumb(tb.url);
+        const th = document.createElement('div');
+        th.className = 'sb-vthumb';
+        const chk = document.createElement('span');
+        chk.className = 'sel-chk';
+        chk.textContent = '✓';
+        th.appendChild(chk);
+        if (shot) {
+          const im = document.createElement('img');
+          im.src = shot;
+          im.loading = 'lazy';
+          th.appendChild(im);
+        } else {
+          const [c1, c2] = pastelFor(tb.domain || '');
+          const fb = document.createElement('div');
+          fb.className = 'sb-vfb';
+          fb.style.setProperty('--fb1', c1);
+          fb.style.setProperty('--fb2', c2);
+          fb.textContent = tb.domain || '';
+          th.appendChild(fb);
+        }
+        const meta = document.createElement('div');
+        meta.className = 'sb-vmeta';
+        const tEl = document.createElement('div');
+        tEl.className = 'sb-vtitle';
+        tEl.textContent = (tb.pinned ? '📌 ' : '') + (tb.title || tb.url);
+        tEl.title = `${tb.title}\n${tb.url}`;
+        const dEl = document.createElement('div');
+        dEl.className = 'sb-vdom';
+        dEl.textContent = tb.domain || '';
+        meta.append(tEl, dEl);
+        card.append(th, meta);
+        card.addEventListener('click', (e) => toggleRowSel(key, e.shiftKey));
+        card.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          chrome.runtime.sendMessage({ type: 'OPEN_URL', url: tb.url, background: false });
+        });
+        gridEl.appendChild(card);
+      }
+      fBox.appendChild(gridEl);
+    } else {
+      const listEl = document.createElement('div');
+      listEl.className = 'sb-link-list';
+      for (const { tb, key } of matches) {
+        const row = document.createElement('div');
+        row.className = 'sb-link-row' + (sbSelectedLinkKeys.has(key) ? ' is-sel' : '');
+
+        const chk = document.createElement('span');
+        chk.className = 'sb-row-chk';
+        chk.textContent = '✓';
+
+        const fav = document.createElement('img');
+        fav.className = 'sb-fav';
+        if (tb.favIconUrl) {
+          fav.src = tb.favIconUrl;
+          fav.onerror = () => { fav.style.visibility = 'hidden'; };
+        } else {
+          fav.style.visibility = 'hidden';
+        }
+
+        const ttl = document.createElement('span');
+        ttl.className = 'sb-link-title';
+        ttl.textContent = (tb.pinned ? '📌 ' : '') + (tb.title || tb.url);
+        ttl.title = `${tb.title}\n${tb.url}`;
+
+        const dom = document.createElement('span');
+        dom.className = 'sb-link-dom';
+        dom.textContent = tb.domain || '';
+
+        const bOpen = document.createElement('button');
+        bOpen.className = 'sm sb-row-open';
+        bOpen.textContent = '↗';
+        bOpen.title = tb.url;
+        bOpen.addEventListener('click', (e) => {
+          e.stopPropagation();
+          chrome.runtime.sendMessage({ type: 'OPEN_URL', url: tb.url, background: bgOpenMode });
+        });
+
+        row.append(chk, fav, ttl, dom, bOpen);
+        row.addEventListener('click', (e) => toggleRowSel(key, e.shiftKey));
+        row.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          chrome.runtime.sendMessage({ type: 'OPEN_URL', url: tb.url, background: false });
+        });
+        listEl.appendChild(row);
+      }
+      fBox.appendChild(listEl);
+    }
+    foldersWrap.appendChild(fBox);
+  });
+
+  if (!renderedCount) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = t('sbEmptySession', {}, lang);
+    foldersWrap.appendChild(empty);
+  }
+  detail.appendChild(foldersWrap);
+  explorer.append(master, detail);
+  container.appendChild(explorer);
 }
 
 function renderItemsContainer(container, items, groupByTime) {
@@ -2151,6 +3202,11 @@ document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     document.getElementById('searchInput').focus();
+    return;
+  }
+  if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && currentTab === 'snapshots' && sbSelectedLinkKeys.size > 0) {
+    e.preventDefault();
+    sbReorderSnapshotSelection(e.key === 'ArrowUp' ? -1 : 1);
     return;
   }
   if (e.key === 'Escape' && document.body.classList.contains('sidepanel')) {

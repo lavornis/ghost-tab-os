@@ -226,7 +226,8 @@ async function freezeSingleTab(tab, workspaceId = '', workspaceName = '', closeA
     workspaceName,
     groupTitle: grp?.title || '',
     groupColor: grp?.color || '',
-    pinned: !!tab.pinned
+    pinned: !!tab.pinned,
+    wasActive: !!tab.active
   });
 
   syncTabToCompanion(saved);
@@ -494,7 +495,7 @@ function scheduleTabDiscard(tabId) {
   cleanupTimer = setTimeout(cleanup, 12000);
 }
 
-async function restoreWindowBatch(windowSpecs, { sleepInactive = true, focusLast = false } = {}) {
+async function restoreWindowBatch(windowSpecs, { sleepInactive = true, sleepAll = false, focusLast = false } = {}) {
   const validSpecs = [];
   for (const spec of windowSpecs || []) {
     const seen = new Set();
@@ -521,30 +522,39 @@ async function restoreWindowBatch(windowSpecs, { sleepInactive = true, focusLast
         groupTitle: t.groupTitle || '',
         groupColor: t.groupColor || ''
       });
-      if (tabs.length >= 80) break;
     }
     if (tabs.length > 0) {
       validSpecs.push({
+        label: String(spec?.label || '').trim(),
         tabs,
         activeIndex: origActiveIdx >= 0 && origActiveIdx < tabs.length ? origActiveIdx : 0
       });
     }
   }
 
-  if (!validSpecs.length) return { ok: false, openedTabs: 0, openedWindows: 0, sleptTabs: 0 };
+  if (!validSpecs.length) return { ok: false, openedTabs: 0, openedWindows: 0, sleptTabs: 0, openedUrls: [] };
 
+  const settings = await getSettings();
+  const lang = settings?.lang === 'en' ? 'en' : ((globalThis.chrome?.i18n?.getUILanguage?.() || 'de').toLowerCase().startsWith('en') ? 'en' : 'de');
   const isFx = isFirefoxRuntime();
+  const shouldSleep = sleepAll || sleepInactive;
   let openedTabs = 0;
   let sleptTabs = 0;
   let openedWindows = 0;
+  let createdBg = 0;
+  const openedUrls = [];
 
   for (let wIdx = 0; wIdx < validSpecs.length; wIdx++) {
     const spec = validSpecs[wIdx];
     const isLast = wIdx === validSpecs.length - 1;
     const activeTab = spec.tabs[spec.activeIndex];
+    const winLabel = spec.label || (lang === 'en' ? `Window ${wIdx + 1}` : `Fenster ${wIdx + 1}`);
+    const initialUrl = sleepAll
+      ? chrome.runtime.getURL(`sleep.html?label=${encodeURIComponent(winLabel)}&n=${spec.tabs.length}&lang=${lang}`)
+      : activeTab.url;
     let win;
     try {
-      win = await chrome.windows.create({ url: activeTab.url, focused: focusLast && isLast });
+      win = await chrome.windows.create({ url: initialUrl, focused: focusLast && isLast });
     } catch {
       continue;
     }
@@ -552,20 +562,24 @@ async function restoreWindowBatch(windowSpecs, { sleepInactive = true, focusLast
     openedWindows++;
 
     const created = new Array(spec.tabs.length).fill(null);
-    const firstCreated = win.tabs?.[0];
-    if (firstCreated) {
-      created[spec.activeIndex] = { tab: firstCreated, item: activeTab };
-      openedTabs++;
-      if (activeTab.pinned && firstCreated.id) {
-        await chrome.tabs.update(firstCreated.id, { pinned: true }).catch(() => {});
+    if (!sleepAll) {
+      const firstCreated = win.tabs?.[0];
+      if (firstCreated) {
+        created[spec.activeIndex] = { tab: firstCreated, item: activeTab };
+        openedTabs++;
+        openedUrls.push(activeTab.url);
+        if (activeTab.pinned && firstCreated.id) {
+          await chrome.tabs.update(firstCreated.id, { pinned: true }).catch(() => {});
+        }
       }
     }
 
     for (let i = 0; i < spec.tabs.length; i++) {
-      if (i === spec.activeIndex) continue;
+      if (!sleepAll && i === spec.activeIndex) continue;
       const item = spec.tabs[i];
+      const targetIndex = sleepAll ? i + 1 : i;
       let tabObj = null;
-      if (sleepInactive && isFx && typeof browser !== 'undefined' && browser.tabs?.create) {
+      if (shouldSleep && isFx && typeof browser !== 'undefined' && browser.tabs?.create) {
         try {
           tabObj = await browser.tabs.create({
             windowId: win.id,
@@ -574,7 +588,7 @@ async function restoreWindowBatch(windowSpecs, { sleepInactive = true, focusLast
             active: false,
             discarded: true,
             pinned: !!item.pinned,
-            index: i
+            index: targetIndex
           });
           if (tabObj) sleptTabs++;
         } catch {
@@ -588,9 +602,9 @@ async function restoreWindowBatch(windowSpecs, { sleepInactive = true, focusLast
             url: item.url,
             active: false,
             pinned: !!item.pinned,
-            index: i
+            index: targetIndex
           });
-          if (sleepInactive && tabObj?.id) {
+          if (shouldSleep && tabObj?.id) {
             scheduleTabDiscard(tabObj.id);
             sleptTabs++;
           }
@@ -599,6 +613,11 @@ async function restoreWindowBatch(windowSpecs, { sleepInactive = true, focusLast
       if (tabObj) {
         created[i] = { tab: tabObj, item };
         openedTabs++;
+        openedUrls.push(item.url);
+        createdBg++;
+        if (shouldSleep && createdBg % 10 === 0) {
+          await new Promise((r) => setTimeout(r, 35));
+        }
       }
     }
 
@@ -621,10 +640,10 @@ async function restoreWindowBatch(windowSpecs, { sleepInactive = true, focusLast
   }
 
   await updateBadge();
-  return { ok: true, openedTabs, openedWindows, sleptTabs };
+  return { ok: true, openedTabs, openedWindows, sleptTabs, openedUrls };
 }
 
-async function contextSwapWorkspace(workspaceId, freezeCurrent = true, sleepInactive = false) {
+async function contextSwapWorkspace(workspaceId, freezeCurrent = true, sleepInactive = false, sleepAll = false) {
   const all = await getAllGhostTabs();
   const items = all.filter((t) => t.workspaceId === workspaceId);
   if (!items.length) return { ok: false, error: 'Workspace hat keine Tabs' };
@@ -636,7 +655,8 @@ async function contextSwapWorkspace(workspaceId, freezeCurrent = true, sleepInac
 
   const res = await restoreWindowBatch(
     [{
-      tabs: items.slice(0, 60).map((it) => ({
+      label: items[0].workspaceName || '',
+      tabs: items.map((it) => ({
         url: it.url,
         title: it.title || it.url,
         pinned: !!it.pinned,
@@ -645,7 +665,7 @@ async function contextSwapWorkspace(workspaceId, freezeCurrent = true, sleepInac
         wasActive: !!it.wasActive
       }))
     }],
-    { sleepInactive: !!sleepInactive, focusLast: true }
+    { sleepInactive: !!sleepInactive, sleepAll: !!sleepAll, focusLast: true }
   );
   return { ok: res.ok, opened: res.openedTabs, slept: res.sleptTabs };
 }
@@ -763,6 +783,13 @@ async function runRamGuardTick() {
 
   const discardMs = Math.max(2, settings.softDiscardMinutes || 15) * 60_000;
   const freezeMs = Math.max(5, settings.autoFreezeMinutes || 45) * 60_000;
+  const winIndexMap = new Map();
+  let winCounter = 0;
+  for (const t of tabs) {
+    if (!winIndexMap.has(t.windowId)) winIndexMap.set(t.windowId, ++winCounter);
+  }
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayDe = new Date().toLocaleDateString('de-DE');
 
   for (const t of tabs) {
     if (t.active || isSpecialUrl(t.url)) continue;
@@ -772,9 +799,15 @@ async function runRamGuardTick() {
 
     const idle = now - (act[String(t.id)] || now);
 
-    // Stage 2: Ghost-Freeze (only when enabled)
+    // Stage 2: Ghost-Freeze (only when enabled) — preserves original window grouping per day
     if (settings.autoFreezeEnabled && idle >= freezeMs) {
-      await freezeSingleTab(t, '', `Auto-Freeze (${new Date().toLocaleDateString('de-DE')})`, true);
+      const wIdx = winIndexMap.get(t.windowId) || 1;
+      await freezeSingleTab(
+        t,
+        `af_${todayIso}_w${t.windowId}`,
+        `Auto-Freeze (${todayDe}) · Fenster ${wIdx}`,
+        true
+      );
       continue;
     }
 
@@ -1234,28 +1267,31 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           const tabs = Array.isArray(msg.tabs) && msg.tabs.length
             ? msg.tabs
             : (msg.urls || []).map((url) => ({ url }));
-          const valid = tabs.filter((t) => typeof t?.url === 'string' && (t.url.startsWith('http://') || t.url.startsWith('https://'))).slice(0, 80);
-          if (!valid.length) return { ok: false, opened: 0, slept: 0 };
+          const valid = tabs.filter((t) => typeof t?.url === 'string' && (t.url.startsWith('http://') || t.url.startsWith('https://')));
+          if (!valid.length) return { ok: false, opened: 0, slept: 0, openedUrls: [] };
           if (msg.newWindow !== false) {
             const res = await restoreWindowBatch(
-              [{ tabs: valid, activeIndex: msg.activeIndex }],
-              { sleepInactive: !!msg.sleepInactive, focusLast: !msg.background }
+              [{ label: String(msg.label || ''), tabs: valid, activeIndex: msg.activeIndex }],
+              { sleepInactive: !!msg.sleepInactive, sleepAll: !!msg.sleepAll, focusLast: !msg.background }
             );
-            return { ok: res.ok, opened: res.openedTabs, slept: res.sleptTabs };
+            return { ok: res.ok, opened: res.openedTabs, slept: res.sleptTabs, openedUrls: res.openedUrls };
           }
           let slept = 0;
+          const openedUrls = [];
           for (const t of valid) {
             const tb = await chrome.tabs.create({ url: t.url, active: false, pinned: !!t.pinned });
+            if (tb) openedUrls.push(t.url);
             if (msg.sleepInactive && tb?.id) {
               scheduleTabDiscard(tb.id);
               slept++;
             }
           }
-          return { ok: true, opened: valid.length, slept };
+          return { ok: true, opened: openedUrls.length, slept, openedUrls };
         }
         case 'RESTORE_WINDOW_BATCH':
           return await restoreWindowBatch(msg.windows || [], {
             sleepInactive: msg.sleepInactive !== false,
+            sleepAll: !!msg.sleepAll,
             focusLast: !!msg.focusLast
           });
         case 'OPEN_URL': {
@@ -1277,7 +1313,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         case 'SETUP_DROP_FOLDERS':
           return await setupMagicDropFolders();
         case 'CONTEXT_SWAP':
-          return await contextSwapWorkspace(msg.workspaceId, msg.freezeCurrent !== false, !!msg.sleepInactive);
+          return await contextSwapWorkspace(msg.workspaceId, msg.freezeCurrent !== false, !!msg.sleepInactive, !!msg.sleepAll);
         case 'DEDUP_TABS':
           return { ok: true, ...(await deduplicateOpenTabs()) };
         case 'DISCARD_INACTIVE':
@@ -1287,7 +1323,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         case 'RESTORE_SNAPSHOT': {
           const snap = msg.snapshot || {};
           const windowSpecs = (snap.windows || []).map((w) => {
-            const tabs = (w.tabs || []).slice(0, 80);
+            const tabs = w.tabs || [];
             const activeIdx = tabs.findIndex((t) => t.active);
             return {
               tabs: tabs.map((t) => ({ url: t.url, title: t.title || t.url, pinned: !!t.pinned, active: !!t.active })),
@@ -1296,9 +1332,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           });
           const res = await restoreWindowBatch(windowSpecs, {
             sleepInactive: msg.sleepInactive !== false,
+            sleepAll: !!msg.sleepAll,
             focusLast: false
           });
-          return { ok: res.ok, opened: res.openedTabs, windows: res.openedWindows, slept: res.sleptTabs };
+          return { ok: res.ok, opened: res.openedTabs, windows: res.openedWindows, slept: res.sleptTabs, openedUrls: res.openedUrls };
         }
         default:
           return { ok: false, error: 'Unknown message type' };
