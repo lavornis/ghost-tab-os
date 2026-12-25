@@ -6,7 +6,7 @@
 
 **Behalte 1.000+ Tabs und 200.000+ Lesezeichen mit echten Seiten-Vorschaubildern, < 10 ms Volltextsuche, Obsidian-Sync & KI-MCP-Server — bei ~0 MB Browser-RAM. 100 % lokal, kostenlos, ohne Account.**
 
-[![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-Ghost--Tab%20OS%20installieren-1d4ed8?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/pnhcdbbkpgjloekhmadcnpljadglbgnb) [![License: MIT](https://img.shields.io/badge/License-MIT-10b981?style=for-the-badge)](LICENSE)
+[![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-Ghost--Tab%20OS%20installieren-1d4ed8?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/pnhcdbbkpgjloekhmadcnpljadglbgnb) [![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-dc2626?style=for-the-badge)](LICENSE)
 
 ## Dokumentation
 - 📘 **[Anleitung für Dummies (macOS, Windows & Linux)](docs/ANLEITUNG-FUER-DUMMIES.md)** — Schritt-für-Schritt ohne Fachchinesisch
@@ -30,4 +30,4 @@
 - `scripts/sync_docs.py` — Hält Versionen, Manifest, Shortcuts, API-Tabellen, CLI-Befehle und beide Handbücher bei jeder Änderung automatisch synchron.
 
 ## Lizenz
-Veröffentlicht unter der [MIT-Lizenz](LICENSE) © 2026 lavornis.
+Veröffentlicht unter der [MIT + No Capture License (MITNC-1.1)](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.1`, Source-Available) © 2026 lavornis.
