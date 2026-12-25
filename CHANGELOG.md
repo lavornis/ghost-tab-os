@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.9.6 (2026-12-25) — Popup 2-Stage RAM Controls, Clear Auto-Sleep/Auto-Offload Naming & Compact Layout
+
+- **2-Stufen-RAM-Automatik direkt im Popup (`extension/popup.html`, `popup.js`):** Beide Stufen lassen sich ab sofort direkt im Schnellmenü umschalten (**`AN`/`AUS`**) und zeitlich anpassen (**`−` / Min / `+`** mit smartem 1-/5-Minuten-Schritt und Direkteingabe) — live synchronisiert mit dem Visual Board via `chrome.storage.onChanged`.
+- **Eindeutige Benennung statt „Auto-Freeze“ (`extension/i18n.js`, `board.html`, `board.js`):**
+  - **Stufe 1 — `💤 Auto-Schlaf` / `Auto-Sleep`** (*Tab bleibt sichtbar in der Leiste · 0 MB RAM* via `chrome.tabs.discard`) mit eigenem Sidebar-Button (`#btnAutoSleep`).
+  - **Stufe 2 — `👻 Auto-Auslagern` / `Auto-Offload`** (*Screenshot speichern + Tab schließen → Ghost-Archiv*).
+- **Kompaktes, scrollfreies Popup-Layout & Direktziel:** `376px` Breite mit einzeiligem Header, 2-Spalten-Aktionsgrid (damit *„Aktiven Tab in Vault-Ordner speichern…“* samt Ordner-Chips ohne Scrollen sichtbar bleibt), `⊞`-Symbol statt `🪟` für Fenster zusammenführen und direkter Sprung von **`🛡 Sessions & Auswahl`** in die Session-Buddy-Ansicht (`?tab=snapshots`).
+- **Lizenz:** Ab diesem Release unter **MIT + No Capture License (`MITNC-1.1`)** (`LicenseRef-MITNC-1.1`, Source-Available).
+
 ## v1.9.5 (2026-12-25) — Session-Buddy Pro Master-Detail View, Unlimited Sleep Restore & Obsidian Sync Fix
 
 - **Session-Buddy-Master-Detail-Ansicht (`🛡 Sessions & Recovery` in `extension/board.js`, `styles.css`, `i18n.js`):** Chronologische Session-Liste links (*Dieser Browser*, Snapshots, Auto-Freeze-Tagesgruppen & Ghost-Tab-Stapel) + Detailansicht rechts mit klickbaren Fenster-Pills (`Fenster 1`, `Fenster 2`, …), umschaltbar zwischen **`☰ Liste`** und **`🃏 Karten`** (mit echten Vorschaubildern), Live-Filter, `Shift+Klick`-Bereichswahl, dynamischer Aktionsleiste (`⏸ Schlafend`, `☾ 100 % Schlaf`, `🔥 Alle laden`, `📋 Kopieren`, `🧹 Duplikate`, `⬇️ MD` / `⬇️ JSON`, `✏️` Umbenennen, `📌` Anpinnen, `🗑 Löschen`), **`＋ URLs`** (*Aus Text/URLs hinzufügen*) und **`Option+↑/↓`**-Sortieren.

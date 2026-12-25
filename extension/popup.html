@@ -6,77 +6,123 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      width: 340px;
+      width: 376px;
       background: #f5f7fc;
       color: #0f172a;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-      padding: 14px;
+      padding: 11px 12px 10px;
     }
     .head {
-      display: flex; align-items: center; justify-content: space-between;
-      margin-bottom: 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 9px;
     }
-    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14.5px; }
-    .brand-ico {
-      width: 24px; height: 24px; border-radius: 7px;
-      background: linear-gradient(135deg, #2563eb, #059669);
-      color: #fff; display: flex; align-items: center; justify-content: center; font-size: 13px;
+    .brand {
+      display: flex; align-items: center; gap: 7px; font-weight: 800; font-size: 14px;
+      white-space: nowrap; flex-shrink: 0; letter-spacing: -0.015em;
     }
-    .stats {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px;
-    }
+    .brand-ico-img { width: 22px; height: 22px; border-radius: 6px; display: block; object-fit: contain; }
+    .head-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .hint { font-size: 10px; color: #5b6b82; font-family: ui-monospace, monospace; white-space: nowrap; }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 8px; }
     .stat-card {
-      background: #fff; border: 1px solid #dce4f2; border-radius: 10px;
-      padding: 9px 11px; box-shadow: 0 1px 2px rgba(15,23,42,.04);
+      background: #fff; border: 1px solid #dce4f2; border-radius: 9px;
+      padding: 7px 10px; box-shadow: 0 1px 2px rgba(15,23,42,.04);
+      display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
     }
-    .stat-val { font-size: 18px; font-weight: 700; color: #0f172a; line-height: 1.1; }
-    .stat-lbl { font-size: 11px; color: #5b6b82; margin-top: 2px; }
+    .stat-val { font-size: 17px; font-weight: 800; color: #0f172a; line-height: 1; }
+    .stat-lbl { font-size: 10.5px; color: #5b6b82; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .search-inp {
-      width: 100%; background: #fff; border: 1px solid #c4d2e8; border-radius: 9px;
-      padding: 8px 11px; font-size: 13px; outline: none; margin-bottom: 10px;
+      width: 100%; background: #fff; border: 1px solid #c4d2e8; border-radius: 8px;
+      padding: 7px 10px; font-size: 12.5px; outline: none; margin-bottom: 8px;
     }
     .search-inp:focus { border-color: #1d4ed8; box-shadow: 0 0 0 3px rgba(29,78,216,0.14); }
-    .results { max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+    .results { max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
     .res-item {
       display: flex; align-items: center; gap: 8px;
       background: #fff; border: 1px solid #dce4f2; border-radius: 8px;
-      padding: 6px 8px; cursor: pointer; font-size: 12.2px;
+      padding: 5px 8px; cursor: pointer; font-size: 12px;
     }
     .res-item:hover { background: #e8efff; border-color: #93c5fd; }
-    .res-item img { width: 36px; height: 21px; border-radius: 4px; object-fit: cover; flex-shrink: 0; background: #dce4f2; }
+    .res-item img { width: 32px; height: 19px; border-radius: 4px; object-fit: cover; flex-shrink: 0; background: #dce4f2; }
     .res-item .t { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-    .actions { display: flex; flex-direction: column; gap: 6px; }
+
+    /* 2-Stage RAM Automation Controls */
+    .auto-card {
+      background: #fff; border: 1px solid #dce4f2; border-radius: 10px;
+      padding: 7px 9px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px;
+      box-shadow: 0 1px 2px rgba(15,23,42,.04);
+    }
+    .auto-head {
+      font-size: 9.8px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #5b6b82;
+    }
+    .auto-row {
+      display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 6px;
+    }
+    .auto-info { min-width: 0; }
+    .auto-name { font-size: 11.8px; font-weight: 700; color: #0f172a; line-height: 1.15; white-space: nowrap; }
+    .auto-desc { font-size: 9.8px; color: #5b6b82; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .toggle-pill {
+      width: 44px; padding: 4px 0; border-radius: 999px; font-size: 10.5px; font-weight: 800;
+      justify-content: center; background: #f1f5f9; border: 1px solid #cbd5e1; color: #475569;
+    }
+    .toggle-pill.is-on {
+      background: #10b981; border-color: #059669; color: #ffffff;
+    }
+    .toggle-pill.is-on:hover { background: #059669; border-color: #047857; }
+    .stepper {
+      display: inline-flex; align-items: center; gap: 2px;
+      background: #f5f7fc; border: 1px solid #dce4f2; border-radius: 7px; padding: 1px 3px;
+    }
+    .step-btn {
+      width: 20px; height: 21px; padding: 0; border: none; background: transparent;
+      border-radius: 5px; font-size: 13px; font-weight: 800; color: #1d4ed8;
+      justify-content: center; line-height: 1;
+    }
+    .step-btn:hover { background: #dbeafe; }
+    .min-inp {
+      width: 34px; border: none; background: transparent; text-align: center;
+      font-family: ui-monospace, monospace; font-size: 11.5px; font-weight: 700; color: #0f172a;
+      outline: none; -moz-appearance: textfield;
+    }
+    .min-inp::-webkit-outer-spin-button,
+    .min-inp::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    .unit { font-size: 10px; color: #64748b; padding-right: 2px; font-weight: 600; }
+
+    /* Compact Actions Grid */
+    .actions-top { display: grid; grid-template-columns: 1.28fr 1fr; gap: 6px; margin-bottom: 6px; }
+    .actions-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     button {
       width: 100%; background: #fff; color: #0f172a; border: 1px solid #dce4f2;
-      border-radius: 9px; padding: 8px 11px; font-size: 12.8px; font-weight: 500;
+      border-radius: 8px; padding: 7px 9px; font-size: 11.8px; font-weight: 600;
       cursor: pointer; display: flex; align-items: center; justify-content: space-between;
-      transition: all 0.12s;
+      transition: all 0.12s; white-space: nowrap; overflow: hidden;
     }
+    button > span:first-child { overflow: hidden; text-overflow: ellipsis; }
     button:hover { background: #e8efff; border-color: #93c5fd; }
-    button.primary { background: #1d4ed8; border-color: #1d4ed8; color: #fff; font-weight: 600; }
+    button.primary { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
     button.primary:hover { background: #1e40af; }
-    .hint { font-size: 10.5px; color: #5b6b82; font-family: ui-monospace, monospace; }
-    button.primary .hint { color: rgba(255,255,255,0.8); }
-    .msg { font-size: 12px; color: #10b981; font-weight: 600; text-align: center; margin-top: 8px; min-height: 16px; }
+    button.primary .hint { color: rgba(255,255,255,0.82); }
+    .lang-btn { width: auto; padding: 3px 7px; font-size: 10.5px; font-weight: 800; }
+
+    .msg { font-size: 11.2px; color: #059669; font-weight: 600; text-align: center; margin-top: 6px; min-height: 14px; }
     .quick-save-box {
-      margin-top: 10px; padding-top: 10px; border-top: 1px solid #dce4f2;
-      display: flex; flex-direction: column; gap: 6px;
+      margin-top: 8px; padding-top: 8px; border-top: 1px solid #dce4f2;
+      display: flex; flex-direction: column; gap: 5px;
     }
-    .folder-chips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 92px; overflow-y: auto; }
+    .folder-chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 58px; overflow-y: auto; }
     .f-chip {
-      width: auto; padding: 4px 9px; font-size: 11.2px; border-radius: 999px;
+      width: auto; padding: 3px 8px; font-size: 10.8px; border-radius: 999px;
       background: #e8efff; border-color: #bfdbfe; color: #1d4ed8; font-weight: 600;
     }
     .f-chip:hover { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
-    .brand-ico-img { width: 24px; height: 24px; border-radius: 6px; display: block; object-fit: contain; }
   </style>
 </head>
 <body>
   <div class="head">
     <div class="brand"><img class="brand-ico-img" src="icons/icon48.png" alt="Ghost-Tab OS" /><span>Ghost-Tab OS</span></div>
-    <div style="display:flex;align-items:center;gap:6px">
-      <span class="hint" data-i18n="popupOmniboxHint">gt + Tab in Adressleiste</span>
-      <button id="btnLang" style="width:auto;padding:3px 7px;font-size:11px;font-weight:700" data-i18n-title="langTitle" title="Deutsch / English">DE</button>
+    <div class="head-right">
+      <span class="hint" data-i18n="popupOmniboxHint">gt + Tab</span>
+      <button id="btnLang" class="lang-btn" data-i18n-title="langTitle" title="Deutsch / English">DE</button>
     </div>
   </div>
 
@@ -87,22 +133,57 @@
     </div>
     <div class="stat-card">
       <div class="stat-val" id="ghostCount">–</div>
-      <div class="stat-lbl" data-i18n="popupGhostSub">Ghost-Tabs (0 MB RAM)</div>
+      <div class="stat-lbl" data-i18n="popupGhostSub">Ghost-Tabs</div>
     </div>
   </div>
 
   <input id="q" class="search-inp" type="text" data-i18n-placeholder="popupSearchPh" placeholder="Schnellsuche über Ghost-Tabs..." autofocus />
   <div id="results" class="results" style="display:none"></div>
 
-  <div class="actions">
-    <button id="btnBoard" class="primary"><span data-i18n="popupBtnBoard">🧭 Visual Board öffnen</span><span class="hint">⌥⇧G</span></button>
-    <button id="btnSidePanel"><span data-i18n="popupBtnSidePanel">◫ Side Panel öffnen</span><span class="hint" data-i18n="popupSidePanelHint">Neben Seite</span></button>
-    <button id="btnFreezeCur"><span data-i18n="popupBtnFreezeCur">❄️ Aktuellen Tab einfrieren</span><span class="hint">⌥⇧F</span></button>
-    <button id="btnFreezeInactive"><span data-i18n="popupBtnFreezeInact">🧊 Inaktive Fenster einfrieren</span><span class="hint">⌥⇧X</span></button>
-    <button id="btnDiscard"><span data-i18n="popupBtnDiscard">💤 Inaktive Tabs schlafen legen</span><span class="hint">0 MB RAM</span></button>
-    <button id="btnDedup"><span data-i18n="popupBtnDedup">🧹 Doppelte Tabs schließen</span><span class="hint" data-i18n="popupHintAllWin">Alle Fenster</span></button>
-    <button id="btnMergeWindows"><span data-i18n="popupBtnMergeWin">🪟 Alle Fenster zusammenfassen</span><span class="hint" data-i18n="popupHintOneWin">1 Fenster</span></button>
-    <button id="btnRestoreSelect"><span data-i18n="popupBtnRestoreSelect">♻️ Fenster / Auswahl öffnen</span><span class="hint" data-i18n="popupHintSleep">💤 0 MB</span></button>
+  <div class="auto-card">
+    <div class="auto-head" data-i18n="popAutoTitle">2-Stufen-RAM-Automatik</div>
+
+    <div class="auto-row">
+      <div class="auto-info">
+        <div class="auto-name" data-i18n="popStage1Name">💤 Auto-Schlaf</div>
+        <div class="auto-desc" data-i18n="popStage1Desc">Bleibt in Leiste · 0 MB</div>
+      </div>
+      <div class="stepper">
+        <button id="btnSleepMinus" class="step-btn" type="button" aria-label="−">−</button>
+        <input id="inpSleepMin" class="min-inp" type="number" min="2" max="720" value="15" />
+        <span class="unit">m</span>
+        <button id="btnSleepPlus" class="step-btn" type="button" aria-label="+">+</button>
+      </div>
+      <button id="btnPopSleep" class="toggle-pill" type="button">AN</button>
+    </div>
+
+    <div class="auto-row">
+      <div class="auto-info">
+        <div class="auto-name" data-i18n="popStage2Name">👻 Auto-Auslagern</div>
+        <div class="auto-desc" data-i18n="popStage2Desc">Schließt → Ghost-Archiv</div>
+      </div>
+      <div class="stepper">
+        <button id="btnOffloadMinus" class="step-btn" type="button" aria-label="−">−</button>
+        <input id="inpOffloadMin" class="min-inp" type="number" min="5" max="1440" value="45" />
+        <span class="unit">m</span>
+        <button id="btnOffloadPlus" class="step-btn" type="button" aria-label="+">+</button>
+      </div>
+      <button id="btnPopOffload" class="toggle-pill" type="button">AUS</button>
+    </div>
+  </div>
+
+  <div class="actions-top">
+    <button id="btnBoard" class="primary"><span data-i18n="popupBtnBoard">🧭 Visual Board</span><span class="hint">⌥⇧G</span></button>
+    <button id="btnSidePanel"><span data-i18n="popupBtnSidePanel">◫ Side Panel</span></button>
+  </div>
+
+  <div class="actions-grid">
+    <button id="btnFreezeCur"><span data-i18n="popupBtnFreezeCur">❄️ Tab parken</span><span class="hint">⌥⇧F</span></button>
+    <button id="btnFreezeInactive"><span data-i18n="popupBtnFreezeInact">🧊 Inaktive Fenster</span><span class="hint">⌥⇧X</span></button>
+    <button id="btnDiscard"><span data-i18n="popupBtnDiscard">💤 Schlafend legen</span></button>
+    <button id="btnDedup"><span data-i18n="popupBtnDedup">🧹 Duplikate weg</span></button>
+    <button id="btnMergeWindows"><span data-i18n="popupBtnMergeWin">⊞ Fenster vereinen</span></button>
+    <button id="btnRestoreSelect"><span data-i18n="popupBtnRestoreSelect">🛡 Sessions &amp; Auswahl</span></button>
   </div>
 
   <div class="quick-save-box">

@@ -551,12 +551,19 @@ async function refreshAll() {
 }
 
 function updateAutoFreezeBtn() {
+  const sLang = getLang(settings?.lang);
+  const sleepBtn = document.getElementById('btnAutoSleep');
+  if (sleepBtn && settings) {
+    const sOn = !!settings.softDiscardEnabled;
+    const sMin = Number(settings.softDiscardMinutes) || 15;
+    sleepBtn.textContent = sOn ? t('autoSleepOn', { min: sMin }, sLang) : t('autoSleepOff', {}, sLang);
+    sleepBtn.classList.toggle('is-on', sOn);
+  }
   const btn = document.getElementById('btnAutoFreeze');
   if (!btn || !settings) return;
-  const lang = getLang(settings.lang);
   const on = !!settings.autoFreezeEnabled;
   const min = Number(settings.autoFreezeMinutes) || 45;
-  btn.textContent = on ? t('autoFreezeOn', { min }, lang) : t('autoFreezeOff', {}, lang);
+  btn.textContent = on ? t('autoFreezeOn', { min }, sLang) : t('autoFreezeOff', {}, sLang);
   btn.classList.toggle('is-on', on);
 }
 
@@ -3147,6 +3154,28 @@ document.getElementById('btnNewWs').addEventListener('click', async () => {
   }
 });
 
+document.getElementById('btnAutoSleep')?.addEventListener('click', async () => {
+  if (!settings) return;
+  const lang = getLang(settings.lang);
+  const prev = !!settings.softDiscardEnabled;
+  const next = !prev;
+  const min = Number(settings.softDiscardMinutes) || 15;
+  settings.softDiscardEnabled = next;
+  updateAutoFreezeBtn();
+  const sDiscard = document.getElementById('sDiscard');
+  if (sDiscard) sDiscard.checked = next;
+  toast(next ? t('toastAutoSleepOn', { min }, lang) : t('toastAutoSleepOff', {}, lang));
+  try {
+    settings = await saveSettings({ softDiscardEnabled: next });
+    updateAutoFreezeBtn();
+  } catch {
+    settings.softDiscardEnabled = prev;
+    updateAutoFreezeBtn();
+    if (sDiscard) sDiscard.checked = prev;
+    toast('❌ Error saving setting');
+  }
+});
+
 document.getElementById('btnAutoFreeze')?.addEventListener('click', async () => {
   if (!settings) return;
   const lang = getLang(settings.lang);
@@ -3222,6 +3251,20 @@ document.addEventListener('keydown', (e) => {
     }
     closeSidePanel();
   }
+});
+
+chrome.storage?.onChanged?.addListener((changes, area) => {
+  if (area !== 'local' || !changes.settings?.newValue) return;
+  settings = { ...(settings || {}), ...changes.settings.newValue };
+  updateAutoFreezeBtn();
+  const sDiscard = document.getElementById('sDiscard');
+  const sDiscardMin = document.getElementById('sDiscardMin');
+  const sFreeze = document.getElementById('sFreeze');
+  const sFreezeMin = document.getElementById('sFreezeMin');
+  if (sDiscard) sDiscard.checked = !!settings.softDiscardEnabled;
+  if (sDiscardMin) sDiscardMin.value = String(Number(settings.softDiscardMinutes) || 15);
+  if (sFreeze) sFreeze.checked = !!settings.autoFreezeEnabled;
+  if (sFreezeMin) sFreezeMin.value = String(Number(settings.autoFreezeMinutes) || 45);
 });
 
 chrome.runtime.onMessage?.addListener((msg) => {

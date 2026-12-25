@@ -3,16 +3,65 @@ import { applyI18nDOM, getLang, setLang, t } from './i18n.js';
 
 let allGhosts = [];
 let curLang = getLang();
+let curSettings = null;
 
 function showMsg(txt) {
   document.getElementById('msg').textContent = txt;
 }
 
+function clampMin(val, min, max, fallback) {
+  const n = Math.round(Number(val));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function nextStepValue(cur, dir, min, max) {
+  const step = dir > 0 ? (cur < 10 ? 1 : 5) : (cur <= 10 ? 1 : 5);
+  return Math.min(max, Math.max(min, cur + dir * step));
+}
+
+function renderAutoControls() {
+  if (!curSettings) return;
+  const s1On = !!curSettings.softDiscardEnabled;
+  const s1Min = clampMin(curSettings.softDiscardMinutes, 2, 720, 15);
+  const s2On = !!curSettings.autoFreezeEnabled;
+  const s2Min = clampMin(curSettings.autoFreezeMinutes, 5, 1440, 45);
+
+  const b1 = document.getElementById('btnPopSleep');
+  const i1 = document.getElementById('inpSleepMin');
+  if (b1) {
+    b1.textContent = s1On ? t('popOn', {}, curLang) : t('popOff', {}, curLang);
+    b1.classList.toggle('is-on', s1On);
+  }
+  if (i1) i1.value = String(s1Min);
+
+  const b2 = document.getElementById('btnPopOffload');
+  const i2 = document.getElementById('inpOffloadMin');
+  if (b2) {
+    b2.textContent = s2On ? t('popOn', {}, curLang) : t('popOff', {}, curLang);
+    b2.classList.toggle('is-on', s2On);
+  }
+  if (i2) i2.value = String(s2Min);
+}
+
+async function patchAutoSetting(patch, stageKey) {
+  curSettings = await saveSettings(patch);
+  renderAutoControls();
+  if (stageKey === 1) {
+    const state = curSettings.softDiscardEnabled ? t('popOn', {}, curLang) : t('popOff', {}, curLang);
+    showMsg(t('popUpdatedSleep', { state, min: curSettings.softDiscardMinutes }, curLang));
+  } else if (stageKey === 2) {
+    const state = curSettings.autoFreezeEnabled ? t('popOn', {}, curLang) : t('popOff', {}, curLang);
+    showMsg(t('popUpdatedOffload', { state, min: curSettings.autoFreezeMinutes }, curLang));
+  }
+}
+
 async function initPopupLang() {
-  const s = await getSettings();
-  curLang = getLang(s.lang);
-  if (s.lang) setLang(s.lang);
+  curSettings = await getSettings();
+  curLang = getLang(curSettings.lang);
+  if (curSettings.lang) setLang(curSettings.lang);
   applyI18nDOM(document, curLang);
+  renderAutoControls();
 }
 
 async function refreshStats() {
@@ -69,9 +118,54 @@ function renderSearch(q) {
 
 document.getElementById('btnLang')?.addEventListener('click', async () => {
   curLang = setLang(curLang === 'de' ? 'en' : 'de');
-  await saveSettings({ lang: curLang });
+  curSettings = await saveSettings({ lang: curLang });
   applyI18nDOM(document, curLang);
+  renderAutoControls();
   refreshStats();
+});
+
+document.getElementById('btnPopSleep')?.addEventListener('click', () => {
+  if (!curSettings) return;
+  patchAutoSetting({ softDiscardEnabled: !curSettings.softDiscardEnabled }, 1);
+});
+
+document.getElementById('btnSleepMinus')?.addEventListener('click', () => {
+  if (!curSettings) return;
+  const cur = clampMin(curSettings.softDiscardMinutes, 2, 720, 15);
+  patchAutoSetting({ softDiscardMinutes: nextStepValue(cur, -1, 2, 720) }, 1);
+});
+
+document.getElementById('btnSleepPlus')?.addEventListener('click', () => {
+  if (!curSettings) return;
+  const cur = clampMin(curSettings.softDiscardMinutes, 2, 720, 15);
+  patchAutoSetting({ softDiscardMinutes: nextStepValue(cur, 1, 2, 720) }, 1);
+});
+
+document.getElementById('inpSleepMin')?.addEventListener('change', (e) => {
+  const next = clampMin(e.target.value, 2, 720, 15);
+  patchAutoSetting({ softDiscardMinutes: next }, 1);
+});
+
+document.getElementById('btnPopOffload')?.addEventListener('click', () => {
+  if (!curSettings) return;
+  patchAutoSetting({ autoFreezeEnabled: !curSettings.autoFreezeEnabled }, 2);
+});
+
+document.getElementById('btnOffloadMinus')?.addEventListener('click', () => {
+  if (!curSettings) return;
+  const cur = clampMin(curSettings.autoFreezeMinutes, 5, 1440, 45);
+  patchAutoSetting({ autoFreezeMinutes: nextStepValue(cur, -1, 5, 1440) }, 2);
+});
+
+document.getElementById('btnOffloadPlus')?.addEventListener('click', () => {
+  if (!curSettings) return;
+  const cur = clampMin(curSettings.autoFreezeMinutes, 5, 1440, 45);
+  patchAutoSetting({ autoFreezeMinutes: nextStepValue(cur, 1, 5, 1440) }, 2);
+});
+
+document.getElementById('inpOffloadMin')?.addEventListener('change', (e) => {
+  const next = clampMin(e.target.value, 5, 1440, 45);
+  patchAutoSetting({ autoFreezeMinutes: next }, 2);
 });
 
 document.getElementById('q').addEventListener('input', (e) => renderSearch(e.target.value));
@@ -131,7 +225,7 @@ document.getElementById('btnMergeWindows')?.addEventListener('click', async () =
 });
 
 document.getElementById('btnRestoreSelect')?.addEventListener('click', async () => {
-  await chrome.runtime.sendMessage({ type: 'OPEN_BOARD', query: '?tab=ghost&select=1', selectMode: true });
+  await chrome.runtime.sendMessage({ type: 'OPEN_BOARD', query: '?tab=snapshots', selectMode: false });
   window.close();
 });
 
