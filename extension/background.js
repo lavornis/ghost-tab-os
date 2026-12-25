@@ -805,7 +805,7 @@ async function runRamGuardTick() {
       await freezeSingleTab(
         t,
         `af_${todayIso}_w${t.windowId}`,
-        `Auto-Freeze (${todayDe}) · Fenster ${wIdx}`,
+        `Auto-Auslagern (${todayDe}) · Fenster ${wIdx}`,
         true
       );
       continue;

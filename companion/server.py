@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import ai_engine
 import comet_bridge as cb
 import installer
 import native_host
@@ -45,6 +46,7 @@ def _get_favicon_png() -> bytes:
 def _reaper_loop() -> None:
     last_ext_check = 0.0
     last_backup_check = 0.0
+    last_obsidian_check = 0.0
     while True:
         try:
             res = cb.run_reaper_tick()
@@ -85,6 +87,19 @@ def _reaper_loop() -> None:
                     )
             except Exception as exc:
                 print(f"[backup] auto-backup error: {exc}", flush=True)
+
+        if (now - last_obsidian_check) > 1800:
+            last_obsidian_check = now
+            try:
+                cfg = vault.load_config()
+                obs_res = obsidian_sync.maybe_run_scheduled_obsidian_sync(cfg)
+                if obs_res:
+                    print(
+                        f"[obsidian] auto-sync exported {obs_res.get('tabs_exported', 0)} tabs -> {obs_res.get('file')}",
+                        flush=True,
+                    )
+            except Exception as exc:
+                print(f"[obsidian] auto-sync error: {exc}", flush=True)
 
         time.sleep(60)
 
@@ -279,14 +294,25 @@ class TabOSHandler(BaseHTTPRequestHandler):
 
         if path == "/api/bridge/status":
             stats = vault.get_stats()
+            cfg = vault.load_config()
             ov = obsidian_sync.get_obsidian_vault_path()
             ext_info = installer.extension_disk_info()
+            ai_pub = ai_engine.get_public_ai_config(cfg)
             self._send_json(
                 {
                     "ok": True,
                     "version": installer.current_version(),
                     "github_repo": installer.DEFAULT_GITHUB_REPO,
                     "obsidian_vault": str(ov) if ov else "",
+                    "obsidian_auto_sync_enabled": bool(cfg.get("obsidian_auto_sync_enabled", False)),
+                    "obsidian_auto_sync_interval_hours": int(cfg.get("obsidian_auto_sync_interval_hours") or 24),
+                    "obsidian_auto_sync_days": int(cfg.get("obsidian_auto_sync_days") or 14),
+                    "obsidian_last_sync_ts": int(cfg.get("obsidian_last_sync_ts") or 0),
+                    "ai_enabled": ai_pub["ai_enabled"],
+                    "ai_provider": ai_pub["ai_provider"],
+                    "ai_model": ai_pub["ai_model"],
+                    "ai_local": ai_pub["is_local"],
+                    "ai_configured": ai_pub["configured"],
                     "ghost_tabs": stats["ghost_tabs"],
                     "bookmarks": stats["bookmarks"],
                     "sessions_count": stats["sessions_count"],
@@ -296,6 +322,10 @@ class TabOSHandler(BaseHTTPRequestHandler):
                     "extension_dir": ext_info["dir"],
                 }
             )
+            return
+
+        if path == "/api/ai/config":
+            self._send_json({"ok": True, **ai_engine.get_public_ai_config()})
             return
 
         if path == "/api/bridge/check-update":
@@ -315,12 +345,15 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 if cb.COMET_BOOKMARKS_PATH.exists()
                 else 0.0
             )
+            safe_cfg = dict(cfg)
+            if safe_cfg.get("ai_api_key"):
+                safe_cfg["ai_api_key"] = ""
             self._send_json(
                 {
                     "stats": stats,
                     "comet": telemetry,
                     "comet_bookmarks_mb": bm_mb,
-                    "config": cfg,
+                    "config": safe_cfg,
                 }
             )
             return
@@ -665,16 +698,22 @@ class TabOSHandler(BaseHTTPRequestHandler):
                     "auto_backup_keep_count",
                     "auto_backup_dir",
                     "auto_backup_format",
+                    "obsidian_vault",
+                    "obsidian_auto_sync_enabled",
+                    "obsidian_auto_sync_interval_hours",
+                    "obsidian_auto_sync_days",
                 ):
                     if k not in body:
                         continue
-                    if k == "auto_backup_enabled":
+                    if k in ("auto_backup_enabled", "obsidian_auto_sync_enabled"):
                         cfg[k] = bool(body[k])
-                    elif k == "auto_backup_interval_hours":
+                    elif k in ("auto_backup_interval_hours", "obsidian_auto_sync_interval_hours"):
                         cfg[k] = max(1, min(720, int(body[k])))
+                    elif k == "obsidian_auto_sync_days":
+                        cfg[k] = max(1, min(90, int(body[k])))
                     elif k == "auto_backup_keep_count":
                         cfg[k] = max(1, min(100, int(body[k])))
-                    elif k == "auto_backup_dir":
+                    elif k in ("auto_backup_dir", "obsidian_vault"):
                         cfg[k] = str(body[k] or "").strip()
                     elif k == "auto_backup_format":
                         v = str(body[k] or "sqlite_gz").strip().lower()
@@ -683,7 +722,71 @@ class TabOSHandler(BaseHTTPRequestHandler):
                     else:
                         cfg[k] = body[k]
                 vault.save_config(cfg)
-                self._send_json({"ok": True, "config": cfg})
+                safe_cfg = dict(cfg)
+                if safe_cfg.get("ai_api_key"):
+                    safe_cfg["ai_api_key"] = ""
+                self._send_json({"ok": True, "config": safe_cfg})
+                return
+
+            if path == "/api/ai/config":
+                try:
+                    res = ai_engine.save_ai_config(body)
+                    self._send_json({"ok": True, **res})
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path == "/api/ai/models":
+                try:
+                    res = ai_engine.list_models(override=body if isinstance(body, dict) and body else None)
+                    self._send_json(res)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+
+            if path == "/api/ai/test":
+                res = ai_engine.test_connection(override=body if isinstance(body, dict) and body else None)
+                self._send_json(res, status=200 if res.get("ok") else 400)
+                return
+
+            if path == "/api/ai/analyze":
+                try:
+                    res = ai_engine.analyze_tabs(
+                        query=str(body.get("query") or ""),
+                        scope=str(body.get("scope") or "ghost"),
+                        days=int(body.get("days") or 30),
+                        max_items=int(body["max_items"]) if body.get("max_items") else None,
+                        extra_tabs=body.get("tabs") if isinstance(body.get("tabs"), list) else None,
+                        lang=str(body.get("lang") or "de"),
+                    )
+                    self._send_json(res, status=200 if res.get("ok") else 400)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=500)
+                return
+
+            if path == "/api/ai/organize":
+                try:
+                    res = ai_engine.organize_tabs(
+                        scope=str(body.get("scope") or "ghost"),
+                        days=int(body.get("days") or 30),
+                        max_items=int(body["max_items"]) if body.get("max_items") else None,
+                        extra_tabs=body.get("tabs") if isinstance(body.get("tabs"), list) else None,
+                        lang=str(body.get("lang") or "de"),
+                        instruction=str(body.get("instruction") or ""),
+                    )
+                    self._send_json(res, status=200 if res.get("ok") else 400)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=500)
+                return
+
+            if path == "/api/ai/apply-organization":
+                try:
+                    res = ai_engine.apply_companion_organization(
+                        body.get("clusters") if isinstance(body.get("clusters"), list) else []
+                    )
+                    self._send_json(res)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=500)
                 return
 
             if path == "/api/reaper/tick":

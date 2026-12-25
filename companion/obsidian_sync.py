@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
@@ -251,6 +252,13 @@ def sync_ghost_tabs_to_obsidian(
         index_updated = False
         index_warning = str(exc)
 
+    try:
+        cfg_now = load_config()
+        cfg_now["obsidian_last_sync_ts"] = int(time.time())
+        save_config(cfg_now)
+    except Exception:
+        pass
+
     result: dict[str, Any] = {
         "ok": True,
         "vault": str(resolved_vault),
@@ -259,10 +267,29 @@ def sync_ghost_tabs_to_obsidian(
         "skipped_excluded_domains": skipped_private,
         "groups": len(by_group),
         "index_updated": index_updated,
+        "synced_at": int(time.time()),
     }
     if index_warning:
         result["warning"] = f"Index-Datei übersprungen ({index_warning})"
     return result
+
+
+def maybe_run_scheduled_obsidian_sync(cfg: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Runs automatic Obsidian digest sync when enabled and interval has elapsed."""
+    if cfg is None:
+        cfg = load_config()
+    if not cfg.get("obsidian_auto_sync_enabled", False):
+        return None
+    if not get_obsidian_vault_path():
+        return None
+    interval_hours = max(1, min(168, int(cfg.get("obsidian_auto_sync_interval_hours") or 24)))
+    last_ts = int(cfg.get("obsidian_last_sync_ts") or 0)
+    now = int(time.time())
+    if last_ts and (now - last_ts) < interval_hours * 3600:
+        return None
+    days = max(1, min(90, int(cfg.get("obsidian_auto_sync_days") or 14)))
+    res = sync_ghost_tabs_to_obsidian(days=days)
+    return res if res.get("ok") else None
 
 
 if __name__ == "__main__":

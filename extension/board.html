@@ -40,12 +40,41 @@
     <button class="sm" data-tab="analytics" data-i18n="spAnalytics">📊 Top</button>
     <button class="sm" data-tab="workspaces" data-i18n="spSpaces">📦 Spaces</button>
     <button class="sm" data-tab="snapshots" data-i18n="spRecovery">🛡 Recovery</button>
+    <button class="sm" data-tab="ai" data-i18n="spAi">✨ KI</button>
     <button class="sm" data-tab="settings">⚙️</button>
   </nav>
 
   <div class="workspace">
     <aside class="sidebar">
-      <div>
+      <div class="sb-actions">
+        <div class="sb-title" data-i18n="sbActions">Aktionen</div>
+        <div id="companionPill" class="pill sb-comp-pill" data-i18n="standalone">⚪ Standalone</div>
+        <div class="sb-auto-stack">
+          <div class="sb-auto-row">
+            <button type="button" id="btnAutoSleep" class="sb-auto-toggle" data-i18n-title="autoSleepTitle" title="Stufe 1: Inaktive Tabs schlafen legen">💤 Auto-Schlaf: AN</button>
+            <button type="button" id="btnAutoSleepDec" class="sb-step" data-i18n-title="stepMinus5" title="5 Minuten verkürzen">−</button>
+            <button type="button" id="btnAutoSleepInc" class="sb-step" data-i18n-title="stepPlus5" title="5 Minuten verlängern">+</button>
+          </div>
+          <div class="sb-auto-row">
+            <button type="button" id="btnAutoFreeze" class="sb-auto-toggle" data-i18n-title="autoFreezeTitle" title="Stufe 2: Inaktive Tabs ins Ghost-Archiv auslagern">👻 Auto-Auslagern: AUS</button>
+            <button type="button" id="btnAutoFreezeDec" class="sb-step" data-i18n-title="stepMinus5" title="5 Minuten verkürzen">−</button>
+            <button type="button" id="btnAutoFreezeInc" class="sb-step" data-i18n-title="stepPlus5" title="5 Minuten verlängern">+</button>
+          </div>
+        </div>
+        <div class="sb-act-grid">
+          <button type="button" id="btnSnapshotAll" data-i18n="actSnapshot" data-i18n-title="snapshotAll" title="Snapshot alle Fenster">📸 Snapshot</button>
+          <button type="button" id="btnDiscard" data-i18n="actDiscard" data-i18n-title="discardInactive" title="Inaktive schlafen legen">💤 Schlafen</button>
+          <button type="button" id="btnDedup" data-i18n="actDedup" data-i18n-title="dedupTabs" title="Doppelte Tabs schließen">🧹 Duplikate</button>
+          <button type="button" id="btnMergeWindows" data-i18n="actMerge" data-i18n-title="mergeWindows" title="Alle Fenster zusammenfassen">⊞ Vereinen</button>
+        </div>
+        <div class="sb-comp-row" id="sbCompRow" style="display:none">
+          <button type="button" id="btnObsidianSync" style="display:none" data-i18n="actObsidian" data-i18n-title="obsidianSync" title="Obsidian-Digest syncen">📝 Obsidian</button>
+          <button type="button" id="btnBackfillThumbs" style="display:none" data-i18n="actThumbs" data-i18n-title="btnBackfillThumbs" title="Vorschaubilder laden">🖼️ Vorschau</button>
+        </div>
+        <button type="button" id="btnNewWs" class="sb-full-btn" data-i18n="newWsBtn">＋ Neuer Workspace</button>
+      </div>
+
+      <div class="sb-section">
         <div class="sb-title" data-i18n="sbViews">Ansichten</div>
         <div class="sb-item active" data-tab="ghost">
           <div class="sb-left"><span>👻</span><span data-i18n="navGhost">Ghost-Tabs</span></div>
@@ -69,32 +98,29 @@
           <div class="sb-left"><span>🛡</span><span data-i18n="navSnapshots">Crash-Recovery</span></div>
           <span class="sb-cnt" id="cnt-snaps">0</span>
         </div>
+        <div class="sb-item" data-tab="ai">
+          <div class="sb-left"><span>✨</span><span data-i18n="navAi">KI-Assistent</span></div>
+          <span class="sb-cnt" id="cnt-ai"></span>
+        </div>
         <div class="sb-item" data-tab="settings">
           <div class="sb-left"><span>⚙️</span><span data-i18n="navSettings">Einstellungen</span></div>
         </div>
       </div>
 
-      <div>
-        <div class="sb-title" data-i18n="sbWorkspacesDrop">Workspaces (Drag & Drop)</div>
-        <div id="sbWorkspaces"></div>
+      <div class="sb-section sb-collapsible">
+        <button type="button" class="sb-collapse-head" id="sbWsToggle" aria-expanded="false" aria-controls="sbWorkspaces">
+          <span class="sb-collapse-left"><span class="sb-chev" id="sbWsChev">▸</span><span data-i18n="sbWorkspacesDrop">Workspaces (Drag & Drop)</span></span>
+          <span class="sb-cnt" id="sbWsTotal">0</span>
+        </button>
+        <div id="sbWorkspaces" class="sb-collapse-body collapsed"></div>
       </div>
 
-      <div>
-        <div class="sb-title" data-i18n="sbTopics">Themen</div>
-        <div id="sbTags"></div>
-      </div>
-
-      <div class="sb-footer">
-        <div id="companionPill" class="pill" style="text-align:center;margin-bottom:4px" data-i18n="standalone">⚪ Standalone</div>
-        <button id="btnObsidianSync" style="display:none" data-i18n="obsidianSync">📝 Obsidian-Digest syncen</button>
-        <button id="btnBackfillThumbs" style="display:none" data-i18n="btnBackfillThumbs">🖼️ Vorschaubilder laden</button>
-        <button id="btnSnapshotAll" data-i18n="snapshotAll">📸 Snapshot alle Fenster</button>
-        <button id="btnDiscard" data-i18n="discardInactive">💤 Inaktive schlafen legen</button>
-        <button id="btnDedup" data-i18n="dedupTabs">🧹 Doppelte Tabs schließen</button>
-        <button id="btnMergeWindows" data-i18n="mergeWindows">⊞ Alle Fenster zusammenfassen</button>
-        <button id="btnNewWs" data-i18n="newWsBtn">＋ Neuer Workspace</button>
-        <button id="btnAutoSleep">💤 Auto-Schlaf: AN</button>
-        <button id="btnAutoFreeze">👻 Auto-Auslagern: AUS</button>
+      <div class="sb-section sb-collapsible">
+        <button type="button" class="sb-collapse-head" id="sbTagsToggle" aria-expanded="true" aria-controls="sbTags">
+          <span class="sb-collapse-left"><span class="sb-chev" id="sbTagsChev">▾</span><span data-i18n="sbTopics">Themen</span></span>
+          <span class="sb-cnt" id="sbTagsTotal">0</span>
+        </button>
+        <div id="sbTags" class="sb-collapse-body sb-tags-wrap"></div>
       </div>
     </aside>
 

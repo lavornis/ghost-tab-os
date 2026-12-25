@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Die Anleitung für Dummies 👻⚡
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.9.6` · **Stand:** 25.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v2.0.0` · **Stand:** 25.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 > **Für wen ist diese Anleitung?**  
@@ -29,10 +29,17 @@ Stell dir deinen Browser wie deinen **Schreibtisch** vor:
 
 ### Stufe 2: Optionaler „Companion“ *(für Power-Features)*
 Nur nötig, wenn du zusätzlich willst:
-- **Obsidian-Sync** (deine Tabs landen automatisch als saubere Markdown-Notizen in deinem Obsidian-Vault)
+- **Automatischen Obsidian-Sync** (deine Tabs landen täglich automatisch als saubere, privat markierte Markdown-Notizen in deinem Obsidian-Vault — auch wenn Obsidian gar nicht geöffnet ist!)
 - **Systemweite Schnellsuche** außerhalb des Browsers (**Raycast** auf Mac, **PowerShell/Flow Launcher** auf Windows, **Rofi** auf Linux)
 - **200.000+ Lesezeichen** blitzschnell durchsuchen & Browser-Lesezeichenleiste entschlacken
+- **✨ KI-Assistent & Struktur-Sortierer (Local-First!):** Analysiert deine Tabs auf Zuruf, liefert anklickbare Treffer-Auswahlen und sortiert große Mengen per Vorschau in saubere Workspaces & Tags.
 - **KI-Anbindung (MCP)** für Claude Desktop, Cursor, Antigravity oder Hermes
+
+> **🔒 Datenschutz-Tipp zur KI-Anbindung (v2.0):**  
+> Für private Browser-Tabs und deinen Verlauf empfehlen wir ausdrücklich ein **kleines bis mittleres lokales Sprachmodell** statt eines Cloud-Anbieters — damit verlässt kein einziger Tab deinen Computer! Bewährte kostenlose Starter:
+> - **Mac (Apple Silicon M1–M5):** **oMLX** (z. B. `Qwen4-35B-A3B`, `Qwen3-8B` oder `Gemma-3-12B`)
+> - **Mac / Windows / Linux:** **Ollama** (z. B. `qwen3:8b`, `qwen3:4b`, `gemma3:4b` oder `llama3.2:3b`) oder **LM Studio**
+> - **Optional (Cloud):** Über die Einstellungen lassen sich auch beliebige OpenAI-kompatible Dienste (z. B. Ollama Cloud, OpenRouter, OpenAI), Google Gemini oder Anthropic Claude testweise anbinden. Im Standard-Modus **„Nur Metadaten“** werden dabei niemals vollständige URLs oder Query-Tokens übertragen.
 
 ---
 
@@ -41,8 +48,8 @@ Nur nötig, wenn du zusätzlich willst:
 ### Aktuelle Downloads
 <!-- AUTO:DOWNLOAD_LINKS:START -->
 - **Chrome Web Store (1-Klick-Installation für Chrome / Comet / Brave / Edge):** [Im Chrome Web Store installieren](https://chromewebstore.google.com/detail/pnhcdbbkpgjloekhmadcnpljadglbgnb)
-- **Chrome / Comet / Brave / Edge Extension (ZIP):** [`ghost-tab-os-extension-v1.9.6.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
-- **Firefox Extension (AMO / Developer Edition / Unpacked):** [`ghost-tab-os-firefox-v1.9.6.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
+- **Chrome / Comet / Brave / Edge Extension (ZIP):** [`ghost-tab-os-extension-v2.0.0.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
+- **Firefox Extension (AMO / Developer Edition / Unpacked):** [`ghost-tab-os-firefox-v2.0.0.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
 - **macOS Companion (Apple Silicon & Intel):** [`ghost-tab-companion-macos-arm64`](https://github.com/lavornis/ghost-tab-os/releases/latest) / `macos-x64`
 - **Windows Companion (64-bit):** [`ghost-tab-companion-windows-x64.exe`](https://github.com/lavornis/ghost-tab-os/releases/latest)
 - **Linux Companion (64-bit / ARM64):** [`ghost-tab-companion-linux-x64`](https://github.com/lavornis/ghost-tab-os/releases/latest)

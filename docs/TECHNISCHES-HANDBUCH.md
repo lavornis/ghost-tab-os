@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.9.6` · **Stand:** 25.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v2.0.0` · **Stand:** 25.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -29,7 +29,8 @@ Ghost-Tab OS trennt **Tab-Präsenz** (visueller Index + Metadaten + Screenshots)
 │ • Vault Engine (vault.py): SQLite WAL + FTS5 (unicode61 + BM25)    │
 │ • HTTP/Bridge Server (server.py): UI + JSON API + Thumbnail Cache  │
 │ • Native Messaging Host (native_host.py): com.ghosttab.companion   │
-│ • Obsidian Sync (obsidian_sync.py): YAML Frontmatter + MOC Index   │
+│ • Obsidian Sync (obsidian_sync.py): YAML Frontmatter + Auto-Timer  │
+│ • AI Engine (ai_engine.py): Local-First LLM Analyse & Clustering   │
 │ • MCP Server (mcp_server.py): JSON-RPC 2.0 stdio für KI-Agenten    │
 │ • Chromium Maintenance: Smart-Hybrid Bookmark-Slimmer + Favicons   │
 │ • Installer & Updater (installer.py): OS-Autostart + SHA256 Update │
@@ -100,6 +101,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 <!-- AUTO:HTTP_API:START -->
 | Methode | Endpoint | Beschreibung |
 |---|---|---|
+| `GET` | `/api/ai/config` | Liest/speichert die Local-First-KI-Konfiguration (API-Key immer maskiert) |
 | `GET` | `/api/backfill-status` | Live-Fortschritt des laufenden Thumbnail-Backfills |
 | `GET` | `/api/backups` | Listet gespeicherte lokale Vault-Backups & Zielordner |
 | `GET` | `/api/backups/download` | Lädt ein Backup-Archiv direkt herunter |
@@ -107,8 +109,8 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `GET` | `/api/bridge/status` | Status & Version für die Chrome-Extension-Bridge |
 | `GET` | `/api/clusters` | Domain-Cluster mit Vorschau-Items |
 | `GET` | `/api/constellation` | Verwandte Tabs desselben Domains/Ordners/Sessions als Konstellation |
-| `GET` | `/api/domain-stats` | API-Endpunkt |
-| `GET` | `/api/domain-stats/urls` | API-Endpunkt |
+| `GET` | `/api/domain-stats` | Liefert nach Basis-Domain (eTLD+1) gruppierte Besuchsstatistiken |
+| `GET` | `/api/domain-stats/urls` | Liefert die konkreten URLs hinter einer Top-Domain-Gruppe |
 | `GET` | `/api/export` | Selektiver/Voll-Export als Netscape HTML, JSON, Markdown, CSV oder TXT |
 | `GET` | `/api/favicon` | Gecachtes 32×32 PNG-Favicon (`domain`) |
 | `GET` | `/api/folder-preview` | Schnell-Vorschau der Links eines Bookmark-Ordners |
@@ -119,13 +121,19 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `GET` | `/api/overview` | Vault-Statistiken, Comet-Telemetrie & Konfiguration |
 | `GET` | `/api/recent-batches` | Listet zuletzt eingefrorene Batch-Gruppen |
 | `GET` | `/api/search` | SQLite-FTS5 Volltextsuche (`q`, `kind`, `domain`, `folder`, `tag`, `limit`) |
+| `POST` | `/api/ai/analyze` | Analysiert Tabs/Vault per LLM und liefert anklickbare Treffer-Auswahl |
+| `POST` | `/api/ai/apply-organization` | Wendet bestätigte Workspace-/Tag-Zuordnungen im Companion-Vault an |
+| `POST` | `/api/ai/config` | Liest/speichert die Local-First-KI-Konfiguration (API-Key immer maskiert) |
+| `POST` | `/api/ai/models` | Listet verfügbare Modelle vom lokalen/externen LLM-Server |
+| `POST` | `/api/ai/organize` | Schlägt thematische Workspace-Cluster, Tags & Aufräum-Kandidaten vor |
+| `POST` | `/api/ai/test` | Testet Verbindung & Latenz zum konfigurierten KI-Modell |
 | `POST` | `/api/backfill-thumbs` | Lädt fehlende 16:9-Vorschaubilder inkrementell (optional asynchron) nach |
 | `POST` | `/api/backups/create` | Erstellt manuelles SQLite- oder JSON-Backup (`.db.gz` / `.json.gz`) |
 | `POST` | `/api/backups/delete` | Löscht ein bestimmtes Backup-Archiv |
 | `POST` | `/api/backups/restore` | Prüft & stellt Backup sicher wieder her (inkl. Pre-Restore-Snapshot) |
 | `POST` | `/api/bookmarks/add` | Fügt Link direkt per API/Drag&Drop in einen Bookmark-Ordner ein |
 | `POST` | `/api/bridge/obsidian-sync` | Schreibt Markdown-Tab-Digest direkt in den Obsidian-Vault |
-| `POST` | `/api/bridge/protected-tabs` | API-Endpunkt |
+| `POST` | `/api/bridge/protected-tabs` | Übermittelt geschützte Tabs (Audio/Video/Whitelist) von der Extension an den Reaper |
 | `POST` | `/api/bridge/sync-tab` | Nimmt eingefrorene Tabs inkl. WebP-Screenshot aus der Extension entgegen |
 | `POST` | `/api/bridge/update` | Startet Self-Update über GitHub Releases / Git |
 | `POST` | `/api/bridge/update-extension` | Aktualisiert die lokale Extension aus GitHub Releases |
@@ -138,7 +146,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `POST` | `/api/freeze-window` | Friert ein bestimmtes Fenster als Workspace-Session ein |
 | `POST` | `/api/import` | Universeller Auto-Detect-Import (Netscape HTML, JSON, Session Buddy, CSV, MD, TXT) |
 | `POST` | `/api/item-action` | Pin / Archive / Trash auf einem Item |
-| `POST` | `/api/merge-windows` | API-Endpunkt |
+| `POST` | `/api/merge-windows` | Fasst alle offenen Fenster unter Schutz laufender Medien in einem Fenster zusammen |
 | `POST` | `/api/open-folder` | Öffnet alle Links eines Bookmark-Ordners in einem Browser-Fenster |
 | `POST` | `/api/open-url` | Öffnet eine beliebige URL im Browser |
 | `POST` | `/api/reaper/tick` | Führt sofort einen Idle/RAM-Reaper-Prüflauf aus |
@@ -203,6 +211,7 @@ Protokollversion `2024-11-05`. Direkt einbindbar in Claude Desktop, Cursor, Anti
 | `ghost_tab_list_backups` | List local compressed vault backup archives (.db.gz and .json.gz) and the active backup folder path. |
 | `ghost_tab_create_backup` | Create a manual compressed local backup of the vault in sqlite_gz or json_gz format. |
 | `ghost_tab_export` | Export all items or a selected scope (ghost_tabs, sessions, bookmarks, folder) in md, json, html, csv, or txt. |
+| `ghost_tab_ai_status` | Return configured local-first AI provider status (keys masked) and automatic Obsidian daily sync schedule. |
 <!-- AUTO:MCP_TOOLS:END -->
 
 ### 4.5 Chrome Native Messaging (`com.ghosttab.companion`)
@@ -223,7 +232,13 @@ Implementiert in [companion/native_host.py](../companion/native_host.py) nach Ch
 - **Obsidian-Privacy-Schutz (`companion/obsidian_sync.py`):**
   - Alle erzeugten Digests enthalten `private: true`, `publish: false`, `dg-publish: false` im YAML-Frontmatter sowie eine schützende `.gitignore` im Ordner `Ghost-Tabs/` (verhindert versehentliche Veröffentlichung bei geteilten/Git-gesyncten Vaults).
   - Automatische **URL-Secret-Redaction** für sensible Query-Parameter (`token`, `key`, `auth`, `sig`, `code`, `session`, `jwt`, `password` → `REDACTED`).
+  - Optionaler Hintergrund-Intervall-Sync (`obsidian_auto_sync_enabled`, Default `false`, `24 h`, konfigurierbar in Einstellungen & `~/.tab-os/config.json`).
   - Konfigurierbare Ausschlussliste `obsidian_exclude_domains` in `~/.tab-os/config.json` + Path-Traversal-Prüfung auf `subfolder`.
+- **Local-First KI-Datenschutz (`companion/ai_engine.py`):**
+  - Reine stdlib-Implementierung ohne Telemetrie oder Drittanbieter-SDKs; ausgelegt auf lokale OpenAI-kompatible Server (**oMLX**, **Ollama**, **LM Studio**) sowie optional Gemini, OpenAI, Anthropic & Custom Endpoints.
+  - Standard-Modus `ai_privacy_mode: "metadata"` sendet ausschließlich Titel, Domain, Ordner, Tags und kurzes Excerpt — keine Voll-URLs.
+  - `ai_api_key` verlässt `~/.tab-os/config.json` niemals im Klartext (in `/api/ai/config`, `/api/overview`, `/api/config` und MCP `ghost_tab_ai_status` stets maskiert/entfernt).
+  - Ergebnis-IDs werden über Integer-Indizes deterministisch gegen die Kandidatenliste zurückgemappt; Struktur-Vorschläge laufen strikt im Preview-then-Apply-Modus.
 - **Strict MV3 CSP:** Zero Inline-Scripts, zero `eval()`, zero Remote-Code-Execution — vollständig konform mit den Chrome-Web-Store-Richtlinien.
 - **Supply-Chain- & Binary-Integrität (Unsigned Binaries & Attestation):**
   - Da Open-Source-Releases zunächst ohne kommerzielles EV-Code-Signing-Zertifikat ausgeliefert werden (SmartScreen / Gatekeeper), generiert die Release-Pipeline neben `SHA256SUMS.txt` kryptografische **SLSA Build Provenance Attestations** (`actions/attest-build-provenance@v2`).

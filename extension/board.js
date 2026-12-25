@@ -58,6 +58,12 @@ let popAfterBatchRestore = true;
 let sbSelectedSessionId = '';
 const sbSelectedLinkKeys = new Set();
 let sbLastLinkKey = '';
+let sbWsOpen = localStorage.getItem('gt_sb_ws_open') === '1';
+let sbTagsOpen = localStorage.getItem('gt_sb_tags_open') !== '0';
+let aiConfigCache = null;
+let aiAnalyzeState = null;
+let aiOrgState = null;
+let aiBusy = false;
 let sbFilterQ = '';
 let sbCurrentSession = null;
 let sbViewMode = localStorage.getItem('gt_sb_view') === 'cards' ? 'cards' : 'list';
@@ -470,6 +476,7 @@ function getMergedGhosts() {
 
 function updateCompanionUI() {
   const pill = document.getElementById('companionPill');
+  const compRow = document.getElementById('sbCompRow');
   const obsBtn = document.getElementById('btnObsidianSync');
   const bfBtn = document.getElementById('btnBackfillThumbs');
   if (!pill) return;
@@ -477,14 +484,16 @@ function updateCompanionUI() {
   if (companionStatus) {
     const bm = (companionStatus.bookmarks || 0).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
     pill.textContent = t('companionTitle', { v: companionStatus.version, bm }, lang);
-    pill.className = 'pill';
+    pill.className = 'pill sb-comp-pill';
     if (obsBtn) obsBtn.style.display = companionStatus.obsidian_vault ? 'inline-flex' : 'none';
     if (bfBtn) bfBtn.style.display = 'inline-flex';
+    if (compRow) compRow.style.display = 'flex';
   } else {
     pill.textContent = t('standalone', {}, lang);
-    pill.className = 'pill warn';
+    pill.className = 'pill warn sb-comp-pill';
     if (obsBtn) obsBtn.style.display = 'none';
     if (bfBtn) bfBtn.style.display = 'none';
+    if (compRow) compRow.style.display = 'none';
   }
 }
 
@@ -567,6 +576,22 @@ function updateAutoFreezeBtn() {
   btn.classList.toggle('is-on', on);
 }
 
+function syncSidebarCollapseDOM() {
+  const wsBox = document.getElementById('sbWorkspaces');
+  const wsToggle = document.getElementById('sbWsToggle');
+  const wsChev = document.getElementById('sbWsChev');
+  if (wsBox) wsBox.classList.toggle('collapsed', !sbWsOpen);
+  if (wsToggle) wsToggle.setAttribute('aria-expanded', String(sbWsOpen));
+  if (wsChev) wsChev.textContent = sbWsOpen ? '▾' : '▸';
+
+  const tagBox = document.getElementById('sbTags');
+  const tagToggle = document.getElementById('sbTagsToggle');
+  const tagChev = document.getElementById('sbTagsChev');
+  if (tagBox) tagBox.classList.toggle('collapsed', !sbTagsOpen);
+  if (tagToggle) tagToggle.setAttribute('aria-expanded', String(sbTagsOpen));
+  if (tagChev) tagChev.textContent = sbTagsOpen ? '▾' : '▸';
+}
+
 function renderSidebar() {
   const lang = getLang(settings?.lang);
   const pill = document.getElementById('livePill');
@@ -578,16 +603,30 @@ function renderSidebar() {
   document.getElementById('cnt-live').textContent = liveTabs.length;
   document.getElementById('cnt-ws').textContent = workspaces.length;
   document.getElementById('cnt-snaps').textContent = snapshots.length;
+  const aiCnt = document.getElementById('cnt-ai');
+  if (aiCnt) {
+    if (companionStatus?.ai_configured) {
+      aiCnt.textContent = companionStatus.ai_local ? '🔒' : '☁️';
+      aiCnt.style.display = '';
+    } else {
+      aiCnt.textContent = '';
+      aiCnt.style.display = 'none';
+    }
+  }
 
   document.querySelectorAll('.sb-item[data-tab]').forEach((el) => {
     el.classList.toggle('active', el.dataset.tab === currentTab && !filter.tag && !filter.workspaceId);
   });
   updateAutoFreezeBtn();
 
-  // Workspaces drop targets
+  if (filter.workspaceId) sbWsOpen = true;
+  const wsTotal = document.getElementById('sbWsTotal');
+  if (wsTotal) wsTotal.textContent = String(workspaces.length);
+
+  // Workspaces drop targets (collapsible + scrollable)
   const wsBox = document.getElementById('sbWorkspaces');
   wsBox.innerHTML = '';
-  for (const ws of workspaces.slice(0, 12)) {
+  for (const ws of workspaces.slice(0, 24)) {
     const cnt = ghosts.filter((g) => g.workspaceId === ws.id).length;
     const el = document.createElement('div');
     el.className = 'sb-item' + (filter.workspaceId === ws.id ? ' active' : '');
@@ -615,16 +654,24 @@ function renderSidebar() {
     wsBox.appendChild(el);
   }
 
-  // Tags
+  // Tags (compact collapsible chips)
   const tagCounts = {};
-  for (const g of ghosts) for (const t of (g.tags || [])) tagCounts[t] = (tagCounts[t] || 0) + 1;
+  for (const g of ghosts) for (const tg of (g.tags || [])) tagCounts[tg] = (tagCounts[tg] || 0) + 1;
+  const tagEntries = Object.entries(tagCounts).sort((a, b) => b[1] - a[1]);
+  const tagTotal = document.getElementById('sbTagsTotal');
+  if (tagTotal) tagTotal.textContent = String(tagEntries.length);
   const tagBox = document.getElementById('sbTags');
   tagBox.innerHTML = '';
-  for (const [tag, cnt] of Object.entries(tagCounts).sort((a, b) => b[1] - a[1]).slice(0, 10)) {
-    const el = document.createElement('div');
-    el.className = 'sb-item' + (filter.tag === tag ? ' active' : '');
-    el.innerHTML = `<div class="sb-left"><span>#</span><span></span></div><span class="sb-cnt">${cnt}</span>`;
-    el.querySelector('.sb-left span:last-child').textContent = tag;
+  for (const [tag, cnt] of tagEntries.slice(0, 14)) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'sb-tag-chip' + (filter.tag === tag ? ' active' : '');
+    const lbl = document.createElement('span');
+    lbl.textContent = `#${tag}`;
+    const num = document.createElement('span');
+    num.className = 'sb-tag-n';
+    num.textContent = String(cnt);
+    el.append(lbl, num);
     el.addEventListener('click', () => {
       currentTab = 'ghost';
       filter = { tag, workspaceId: '' };
@@ -633,6 +680,8 @@ function renderSidebar() {
     });
     tagBox.appendChild(el);
   }
+
+  syncSidebarCollapseDOM();
 }
 
 const GENERIC_WS_NAMES = new Set(['', 'Geparkt', 'Schnell-Freeze', 'Companion Vault', 'Companion Bookmark']);
@@ -1038,7 +1087,7 @@ function buildCardActions(item) {
   if (grpCount >= 2) {
     const bGrp = document.createElement('button');
     bGrp.className = 'sm group-pill';
-    bGrp.textContent = `🪟 ${grpCount}`;
+    bGrp.textContent = `⊞ ${grpCount}`;
     bGrp.title = selectMode
       ? t('btnGroupSelectTitle', { n: grpCount }, lang)
       : t('btnGroupTitle', { n: grpCount }, lang);
@@ -1174,7 +1223,7 @@ async function openExtConstellation(item) {
     const head = document.createElement('div');
     head.className = 'ext-con-head';
     const titleEl = document.createElement('strong');
-    titleEl.textContent = `🪟 ${label} (${tabs.length} Tabs)`;
+    titleEl.textContent = `⊞ ${label} (${tabs.length} Tabs)`;
     const closeBtn = document.createElement('button');
     closeBtn.className = 'sm';
     closeBtn.textContent = '✕';
@@ -1806,9 +1855,16 @@ function renderMain() {
     return;
   }
 
+  if (currentTab === 'ai') {
+    renderAiView(container, stageActions, lang);
+    return;
+  }
+
   if (currentTab === 'settings') {
     document.getElementById('stageTitle').textContent = t('setTitle', {}, lang);
     document.getElementById('stageSub').textContent = t('setSub', {}, lang);
+    const stack = document.createElement('div');
+    stack.className = 'settings-stack';
     const box = document.createElement('div');
     box.className = 'settings-box';
     box.innerHTML = `
@@ -1830,7 +1886,9 @@ function renderMain() {
         <button id="sImpJson">${t('setImpJson', {}, lang)}</button>
       </div>
     `;
-    container.appendChild(box);
+    stack.appendChild(box);
+    renderCompanionSettingsCards(stack, lang);
+    container.appendChild(stack);
 
     box.querySelector('#sSetupDrop').addEventListener('click', async () => {
       const r = await chrome.runtime.sendMessage({ type: 'SETUP_DROP_FOLDERS' });
@@ -1894,6 +1952,830 @@ function renderMain() {
 
     box.querySelector('#sImpJson').addEventListener('click', () => document.getElementById('importFile').click());
   }
+}
+
+function companionBaseUrl() {
+  return (settings?.companionUrl || 'http://127.0.0.1:4884').replace(/\/$/, '');
+}
+
+async function fetchAiConfig(force = false) {
+  if (!companionStatus) return null;
+  if (!force && aiConfigCache) return aiConfigCache;
+  try {
+    const r = await fetch(`${companionBaseUrl()}/api/ai/config`);
+    const d = await r.json();
+    if (d?.ok) aiConfigCache = d;
+    return aiConfigCache;
+  } catch {
+    return aiConfigCache;
+  }
+}
+
+function buildAiTabsPayload(scope) {
+  const mapGhost = (g) => ({
+    id: g.id,
+    source: 'local',
+    title: g.title || '',
+    url: g.url || '',
+    domain: g.domain || extractDomain(g.url || ''),
+    workspaceName: g.workspaceName || '',
+    tags: Array.isArray(g.tags) ? g.tags : [],
+    excerpt: g.excerpt || g.notes || '',
+    frozenAt: Number(g.frozenAt || 0),
+    pinned: !!g.pinned
+  });
+  const mapLive = (tb) => ({
+    id: `live_${tb.id}`,
+    source: 'live',
+    title: tb.title || '',
+    url: tb.url || '',
+    domain: extractDomain(tb.url || ''),
+    workspaceName: tb.groupTitle || '',
+    tags: [],
+    excerpt: '',
+    frozenAt: Date.now(),
+    pinned: !!tb.pinned
+  });
+  if (scope === 'live') {
+    return (liveTabs || []).filter((tb) => /^https?:\/\//i.test(tb.url || '')).slice(0, 350).map(mapLive);
+  }
+  return (ghosts || []).slice(0, 400).map(mapGhost);
+}
+
+function applySelectionInBoard(ids, lang) {
+  const valid = (ids || []).filter((id) => id && !String(id).startsWith('live_'));
+  if (!valid.length) return;
+  selectedIds.clear();
+  for (const id of valid) selectedIds.add(id);
+  selectMode = true;
+  filter = { tag: '', workspaceId: '' };
+  currentTab = 'ghost';
+  renderSidebar();
+  renderMain();
+  toast(t('aiSelectInBoard', { n: valid.length }, lang));
+}
+
+async function assignItemsToWorkspace(items, wsName, extraTags, lang) {
+  const cleanName = String(wsName || '').trim();
+  if (!cleanName || !items?.length) return 0;
+  let ws = workspaces.find((w) => w.name.toLowerCase() === cleanName.toLowerCase());
+  if (!ws) {
+    ws = { id: makeId('ws'), name: cleanName, tabCount: 0, createdAt: Date.now() };
+    await putWorkspace(ws);
+    workspaces.push(ws);
+  }
+  const cmpIds = [];
+  let count = 0;
+  const tagList = (extraTags || []).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+  for (const it of items) {
+    const id = typeof it === 'string' ? it : it.id;
+    if (!id || String(id).startsWith('live_')) continue;
+    if (String(id).startsWith('cmp_')) {
+      cmpIds.push(id);
+      count++;
+      continue;
+    }
+    const local = allLocalGhosts.find((g) => g.id === id);
+    if (local) {
+      const mergedTags = Array.from(new Set([...(local.tags || []), ...tagList]));
+      await updateGhostTab(id, { workspaceId: ws.id, workspaceName: ws.name, tags: mergedTags });
+      count++;
+    }
+  }
+  if (cmpIds.length && companionStatus) {
+    await fetch(`${companionBaseUrl()}/api/ai/apply-organization`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clusters: [{ name: ws.name, tags: tagList, ids: cmpIds }] })
+    }).catch(() => {});
+  }
+  return count;
+}
+
+function renderCompanionSettingsCards(stack, lang) {
+  if (!companionStatus) {
+    const note = document.createElement('div');
+    note.className = 'settings-box';
+    const p = document.createElement('div');
+    p.className = 'ai-card-sub';
+    p.textContent = t('setAiOfflineNote', {}, lang);
+    note.appendChild(p);
+    stack.appendChild(note);
+    return;
+  }
+
+  // --- Card 1: Local-First AI Provider Settings ---
+  const aiCard = document.createElement('div');
+  aiCard.className = 'settings-box';
+  aiCard.innerHTML = `
+    <div class="ai-card-head">
+      <div>
+        <div class="ai-card-title">${t('setAiTitle', {}, lang)}</div>
+        <div class="ai-card-sub">${t('setAiSub', {}, lang)}</div>
+      </div>
+      <span id="aiSetBadge" class="ai-badge-local">${t('aiBadgeLocal', {}, lang)}</span>
+    </div>
+    <div class="ai-privacy-tip">${t('setAiPrivacyNote', {}, lang)}</div>
+    <label class="row-check"><input type="checkbox" id="sAiEnabled" /> ${t('setAiEnable', {}, lang)}</label>
+    <div class="ai-row-2">
+      <div><label>${t('setAiProvider', {}, lang)}</label><select id="sAiProvider"></select></div>
+      <div><label>${t('setAiBaseUrl', {}, lang)}</label><input type="url" id="sAiBaseUrl" placeholder="http://127.0.0.1:8000/v1" /></div>
+    </div>
+    <div>
+      <label>${t('setAiModel', {}, lang)}</label>
+      <div class="ai-inline-row">
+        <input type="text" id="sAiModel" list="sAiModelList" placeholder="z. B. Qwen4-35B-A3B / qwen3:8b" />
+        <datalist id="sAiModelList"></datalist>
+        <button type="button" id="sAiLoadModels">${t('setAiLoadModels', {}, lang)}</button>
+      </div>
+    </div>
+    <div class="ai-row-2">
+      <div>
+        <label>${t('setAiApiKey', {}, lang)}</label>
+        <input type="password" id="sAiApiKey" placeholder="${t('setAiApiKeyPh', {}, lang)}" autocomplete="off" />
+        <div class="ai-meta" id="sAiKeyHint" style="margin-top:3px"></div>
+      </div>
+      <div>
+        <label>${t('setAiPrivacyMode', {}, lang)}</label>
+        <select id="sAiPrivacy">
+          <option value="metadata">${t('setAiPrivMeta', {}, lang)}</option>
+          <option value="full">${t('setAiPrivFull', {}, lang)}</option>
+        </select>
+      </div>
+    </div>
+    <div class="ai-row-2">
+      <div><label>${t('setAiMaxItems', {}, lang)}</label><input type="number" id="sAiMaxItems" min="15" max="200" value="80" /></div>
+      <div></div>
+    </div>
+    <div class="ai-actions-bar">
+      <button type="button" id="sAiSave" class="primary">${t('setAiSave', {}, lang)}</button>
+      <button type="button" id="sAiTest">${t('setAiTest', {}, lang)}</button>
+    </div>
+    <div id="sAiStatus"></div>
+  `;
+  stack.appendChild(aiCard);
+
+  // --- Card 2: Obsidian Auto-Sync Settings ---
+  const obsCard = document.createElement('div');
+  obsCard.className = 'settings-box';
+  const lastTs = Number(companionStatus.obsidian_last_sync_ts || 0);
+  const lastStr = lastTs ? new Date(lastTs * 1000).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US') : t('setObsNever', {}, lang);
+  obsCard.innerHTML = `
+    <div class="ai-card-head">
+      <div>
+        <div class="ai-card-title">${t('setObsTitle', {}, lang)}</div>
+        <div class="ai-card-sub">${t('setObsSub', {}, lang)}</div>
+      </div>
+      <span class="ai-meta" id="sObsLast">${t('setObsLastSync', { ts: lastStr }, lang)}</span>
+    </div>
+    <div><label>${t('setObsVault', {}, lang)}</label><input type="text" id="sObsVault" /></div>
+    <label class="row-check"><input type="checkbox" id="sObsAuto" ${companionStatus.obsidian_auto_sync_enabled ? 'checked' : ''} /> ${t('setObsAutoEnable', {}, lang)}</label>
+    <div class="ai-row-2">
+      <div><label>${t('setObsInterval', {}, lang)}</label><input type="number" id="sObsInt" min="1" max="168" value="${companionStatus.obsidian_auto_sync_interval_hours || 24}" /></div>
+      <div><label>${t('setObsDays', {}, lang)}</label><input type="number" id="sObsDays" min="1" max="90" value="${companionStatus.obsidian_auto_sync_days || 14}" /></div>
+    </div>
+    <div class="ai-actions-bar">
+      <button type="button" id="sObsSave" class="primary">${t('setObsSave', {}, lang)}</button>
+      <button type="button" id="sObsSyncNow">${t('setObsSyncNow', {}, lang)}</button>
+    </div>
+  `;
+  obsCard.querySelector('#sObsVault').value = companionStatus.obsidian_vault || '';
+  stack.appendChild(obsCard);
+
+  obsCard.querySelector('#sObsSave').addEventListener('click', async () => {
+    try {
+      const r = await fetch(`${companionBaseUrl()}/api/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          obsidian_vault: obsCard.querySelector('#sObsVault').value.trim(),
+          obsidian_auto_sync_enabled: obsCard.querySelector('#sObsAuto').checked,
+          obsidian_auto_sync_interval_hours: Math.max(1, Number(obsCard.querySelector('#sObsInt').value) || 24),
+          obsidian_auto_sync_days: Math.max(1, Number(obsCard.querySelector('#sObsDays').value) || 14)
+        })
+      });
+      const d = await r.json();
+      if (d?.ok) {
+        toast(t('setObsSaved', {}, lang));
+        await probeCompanion();
+      } else {
+        toast(`❌ ${d?.error || 'Error'}`);
+      }
+    } catch {
+      toast(t('toastCompDown', {}, lang));
+    }
+  });
+
+  obsCard.querySelector('#sObsSyncNow').addEventListener('click', async () => {
+    toast(t('toastObsSyncing', {}, lang));
+    try {
+      const days = Math.max(1, Number(obsCard.querySelector('#sObsDays').value) || 14);
+      const r = await fetch(`${companionBaseUrl()}/api/bridge/obsidian-sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ days })
+      });
+      const d = await r.json();
+      if (d?.ok) {
+        toast(t('toastObsDone', { n: d.tabs_exported }, lang));
+        const tsEl = obsCard.querySelector('#sObsLast');
+        if (tsEl && d.synced_at) {
+          tsEl.textContent = t('setObsLastSync', { ts: new Date(d.synced_at * 1000).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US') }, lang);
+        }
+        await probeCompanion();
+      } else {
+        toast(t('toastObsErr', { err: d?.error || 'Error' }, lang));
+      }
+    } catch {
+      toast(t('toastCompDown', {}, lang));
+    }
+  });
+
+  // Populate AI config from Companion
+  const selProv = aiCard.querySelector('#sAiProvider');
+  const inpUrl = aiCard.querySelector('#sAiBaseUrl');
+  const inpModel = aiCard.querySelector('#sAiModel');
+  const dlModels = aiCard.querySelector('#sAiModelList');
+  const inpKey = aiCard.querySelector('#sAiApiKey');
+  const keyHint = aiCard.querySelector('#sAiKeyHint');
+  const selPriv = aiCard.querySelector('#sAiPrivacy');
+  const inpMax = aiCard.querySelector('#sAiMaxItems');
+  const chkEn = aiCard.querySelector('#sAiEnabled');
+  const badgeEl = aiCard.querySelector('#aiSetBadge');
+  const statusEl = aiCard.querySelector('#sAiStatus');
+  let providersList = [];
+
+  const updateBadge = (urlVal) => {
+    const isLoc = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]|[^/]+\.local)(:\d+)?(\/|$)/i.test(String(urlVal || '').trim());
+    badgeEl.className = isLoc ? 'ai-badge-local' : 'ai-badge-cloud';
+    badgeEl.textContent = isLoc ? t('aiBadgeLocal', {}, lang) : t('aiBadgeCloud', {}, lang);
+  };
+
+  const setStatus = (ok, text) => {
+    statusEl.className = 'ai-status-msg ' + (ok ? 'ok' : 'err');
+    statusEl.textContent = text;
+  };
+
+  const readForm = () => {
+    const body = {
+      ai_enabled: chkEn.checked,
+      ai_provider: selProv.value || 'omlx',
+      ai_base_url: inpUrl.value.trim(),
+      ai_model: inpModel.value.trim(),
+      ai_privacy_mode: selPriv.value || 'metadata',
+      ai_max_items: Math.max(15, Math.min(200, Number(inpMax.value) || 80))
+    };
+    const kv = inpKey.value.trim();
+    if (kv) body.ai_api_key = kv;
+    return body;
+  };
+
+  const fillDatalist = (list) => {
+    dlModels.innerHTML = '';
+    for (const m of list || []) {
+      const opt = document.createElement('option');
+      opt.value = m;
+      dlModels.appendChild(opt);
+    }
+  };
+
+  fetchAiConfig(true).then((cfg) => {
+    if (!cfg) return;
+    providersList = cfg.providers || [];
+    selProv.innerHTML = '';
+    for (const p of providersList) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.label;
+      selProv.appendChild(opt);
+    }
+    chkEn.checked = !!cfg.ai_enabled;
+    selProv.value = cfg.ai_provider || 'omlx';
+    inpUrl.value = cfg.ai_base_url || 'http://127.0.0.1:8000/v1';
+    inpModel.value = cfg.ai_model || '';
+    selPriv.value = cfg.ai_privacy_mode || 'metadata';
+    inpMax.value = String(cfg.ai_max_items || 80);
+    keyHint.textContent = cfg.has_api_key ? t('setAiKeySet', { mask: cfg.api_key_masked }, lang) : '';
+    updateBadge(inpUrl.value);
+    const curP = providersList.find((x) => x.id === selProv.value);
+    if (curP?.recommended_models?.length) fillDatalist(curP.recommended_models);
+  });
+
+  selProv.addEventListener('change', () => {
+    const p = providersList.find((x) => x.id === selProv.value);
+    if (!p) return;
+    inpUrl.value = p.default_base_url || '';
+    inpModel.value = p.default_model || '';
+    if (p.recommended_models?.length) fillDatalist(p.recommended_models);
+    updateBadge(inpUrl.value);
+  });
+  inpUrl.addEventListener('input', () => updateBadge(inpUrl.value));
+
+  aiCard.querySelector('#sAiLoadModels').addEventListener('click', async () => {
+    try {
+      const r = await fetch(`${companionBaseUrl()}/api/ai/models`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(readForm())
+      });
+      const d = await r.json();
+      if (d?.ok && Array.isArray(d.models)) {
+        fillDatalist(d.models);
+        if (!inpModel.value.trim() && d.default_model) inpModel.value = d.default_model;
+        setStatus(true, t('setAiModelsLoaded', { n: d.models.length }, lang));
+      } else {
+        setStatus(false, d?.error || 'Error');
+      }
+    } catch (e) {
+      setStatus(false, e.message);
+    }
+  });
+
+  aiCard.querySelector('#sAiSave').addEventListener('click', async () => {
+    try {
+      const r = await fetch(`${companionBaseUrl()}/api/ai/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(readForm())
+      });
+      const d = await r.json();
+      if (d?.ok) {
+        aiConfigCache = d;
+        inpKey.value = '';
+        keyHint.textContent = d.has_api_key ? t('setAiKeySet', { mask: d.api_key_masked }, lang) : '';
+        updateBadge(d.ai_base_url);
+        setStatus(true, t('setAiSaved', {}, lang));
+        toast(t('setAiSaved', {}, lang));
+        await probeCompanion();
+      } else {
+        setStatus(false, d?.error || 'Error');
+      }
+    } catch (e) {
+      setStatus(false, e.message);
+    }
+  });
+
+  aiCard.querySelector('#sAiTest').addEventListener('click', async () => {
+    setStatus(true, t('aiRunning', {}, lang));
+    try {
+      const r = await fetch(`${companionBaseUrl()}/api/ai/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(readForm())
+      });
+      const d = await r.json();
+      if (d?.ok) {
+        if (Array.isArray(d.models)) fillDatalist(d.models);
+        const mode = d.is_local ? t('aiBadgeLocal', {}, lang) : t('aiBadgeCloud', {}, lang);
+        setStatus(true, t('setAiTestOk', { mode, model: d.model, ms: d.elapsed_ms }, lang));
+      } else {
+        setStatus(false, t('setAiTestFail', { err: d?.error || 'Error' }, lang));
+      }
+    } catch (e) {
+      setStatus(false, t('setAiTestFail', { err: e.message }, lang));
+    }
+  });
+}
+
+function renderAiView(container, stageActions, lang) {
+  document.getElementById('stageTitle').textContent = t('aiTitle', {}, lang);
+  document.getElementById('stageSub').textContent = t('aiSub', {}, lang);
+  stageActions.innerHTML = '';
+
+  const goSetBtn = document.createElement('button');
+  goSetBtn.className = 'sm';
+  goSetBtn.textContent = t('aiGoSettings', {}, lang);
+  goSetBtn.addEventListener('click', () => {
+    currentTab = 'settings';
+    renderSidebar();
+    renderMain();
+  });
+  stageActions.appendChild(goSetBtn);
+
+  if (!companionStatus) {
+    const empty = document.createElement('div');
+    empty.className = 'settings-box';
+    const msg = document.createElement('div');
+    msg.style.lineHeight = '1.5';
+    msg.textContent = t('aiOfflineHint', {}, lang);
+    empty.appendChild(msg);
+    container.appendChild(empty);
+    return;
+  }
+
+  const wrap = document.createElement('div');
+  wrap.className = 'ai-wrap';
+
+  const banner = document.createElement('div');
+  banner.className = 'ai-banner';
+  const bLeft = document.createElement('div');
+  bLeft.className = 'ai-banner-left';
+  const badge = document.createElement('span');
+  const isLoc = !!companionStatus.ai_local;
+  badge.className = isLoc ? 'ai-badge-local' : 'ai-badge-cloud';
+  badge.textContent = isLoc ? t('aiBadgeLocal', {}, lang) : t('aiBadgeCloud', {}, lang);
+  const info = document.createElement('span');
+  info.textContent = companionStatus.ai_configured
+    ? `${companionStatus.ai_provider || ''} · ${companionStatus.ai_model || 'auto'}`
+    : t('aiNotConfigured', {}, lang);
+  bLeft.append(badge, info);
+  const bRight = document.createElement('span');
+  bRight.className = 'ai-meta';
+  fetchAiConfig(false).then((cfg) => {
+    if (!cfg) return;
+    bRight.textContent = cfg.ai_privacy_mode === 'full' ? t('aiPrivacyFullTag', {}, lang) : t('aiPrivacyMetaTag', {}, lang);
+    if (cfg.ai_model) info.textContent = `${cfg.ai_provider} · ${cfg.ai_model}`;
+  });
+  banner.append(bLeft, bRight);
+  wrap.appendChild(banner);
+
+  const grid = document.createElement('div');
+  grid.className = 'ai-grid';
+
+  // --- Panel 1: Instant Analysis & Selection ---
+  const pAn = document.createElement('div');
+  pAn.className = 'ai-panel';
+  pAn.innerHTML = `
+    <div>
+      <div class="ai-card-title">${t('aiAnalyzeTitle', {}, lang)}</div>
+      <div class="ai-card-sub">${t('aiAnalyzeDesc', {}, lang)}</div>
+    </div>
+    <textarea id="aiQuery" rows="3" placeholder="${t('aiPromptPh', {}, lang)}"></textarea>
+    <div class="ai-chips">
+      <button type="button" class="ai-chip" data-q="${t('aiQuick1', {}, lang)}">${t('aiQuick1', {}, lang)}</button>
+      <button type="button" class="ai-chip" data-q="${t('aiQuick2', {}, lang)}">${t('aiQuick2', {}, lang)}</button>
+      <button type="button" class="ai-chip" data-q="${t('aiQuick3', {}, lang)}">${t('aiQuick3', {}, lang)}</button>
+      <button type="button" class="ai-chip" data-q="${t('aiQuick4', {}, lang)}">${t('aiQuick4', {}, lang)}</button>
+    </div>
+    <div class="ai-inline-row">
+      <select id="aiAnScope">
+        <option value="ghost">${t('aiScopeGhost', {}, lang)}</option>
+        <option value="live">${t('aiScopeLive', {}, lang)}</option>
+        <option value="all">${t('aiScopeAll', {}, lang)}</option>
+      </select>
+      <select id="aiAnDays">
+        <option value="7">${t('aiDays7', {}, lang)}</option>
+        <option value="30" selected>${t('aiDays30', {}, lang)}</option>
+        <option value="0">${t('aiDaysAll', {}, lang)}</option>
+      </select>
+      <button type="button" id="aiAnRun" class="primary">${t('aiRunAnalyze', {}, lang)}</button>
+    </div>
+    <div id="aiAnOut"></div>
+  `;
+  pAn.querySelectorAll('.ai-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      pAn.querySelector('#aiQuery').value = chip.dataset.q || '';
+    });
+  });
+
+  const renderAnOut = () => {
+    const out = pAn.querySelector('#aiAnOut');
+    out.innerHTML = '';
+    if (!aiAnalyzeState) return;
+    if (aiAnalyzeState.loading) {
+      const m = document.createElement('div');
+      m.className = 'ai-status-msg ok';
+      m.textContent = t('aiRunning', {}, lang);
+      out.appendChild(m);
+      return;
+    }
+    if (!aiAnalyzeState.ok) {
+      const m = document.createElement('div');
+      m.className = 'ai-status-msg err';
+      m.textContent = t('aiErrPrefix', { err: aiAnalyzeState.error || 'Error' }, lang);
+      out.appendChild(m);
+      return;
+    }
+    const resDiv = document.createElement('div');
+    resDiv.className = 'ai-result';
+    const meta = document.createElement('div');
+    meta.className = 'ai-meta';
+    meta.textContent = t('aiMetaInfo', {
+      model: aiAnalyzeState.model || 'local',
+      n: aiAnalyzeState.total_candidates || 0,
+      ms: aiAnalyzeState.elapsed_ms || 0
+    }, lang);
+    resDiv.appendChild(meta);
+    if (aiAnalyzeState.summary) {
+      const sum = document.createElement('div');
+      sum.className = 'ai-summary';
+      sum.textContent = aiAnalyzeState.summary;
+      resDiv.appendChild(sum);
+    }
+    const matches = aiAnalyzeState.matches || [];
+    if (!matches.length) {
+      const nm = document.createElement('div');
+      nm.className = 'ai-card-sub';
+      nm.textContent = t('aiNoMatches', {}, lang);
+      resDiv.appendChild(nm);
+      out.appendChild(resDiv);
+      return;
+    }
+
+    const pickedSet = new Set(matches.map((x) => x.id));
+    const list = document.createElement('div');
+    list.className = 'ai-match-list';
+    const bar = document.createElement('div');
+    bar.className = 'ai-actions-bar';
+    const btnSel = document.createElement('button');
+    btnSel.className = 'sm';
+    const btnOpen = document.createElement('button');
+    btnOpen.className = 'sm freeze';
+    const btnWs = document.createElement('button');
+    btnWs.className = 'sm primary';
+
+    const syncBar = () => {
+      const n = pickedSet.size;
+      btnSel.textContent = t('aiSelectInBoard', { n }, lang);
+      btnOpen.textContent = t('aiOpenSleep', { n }, lang);
+      btnWs.textContent = t('aiMoveToWs', { n }, lang);
+      btnSel.disabled = n === 0;
+      btnOpen.disabled = n === 0;
+      btnWs.disabled = n === 0;
+    };
+
+    for (const m of matches) {
+      const row = document.createElement('label');
+      row.className = 'ai-match-row';
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = true;
+      chk.addEventListener('change', () => {
+        if (chk.checked) pickedSet.add(m.id);
+        else pickedSet.delete(m.id);
+        syncBar();
+      });
+      const body = document.createElement('div');
+      body.className = 'ai-match-body';
+      const tit = document.createElement('div');
+      tit.className = 'ai-match-title';
+      tit.textContent = m.title || m.domain || m.url;
+      tit.title = m.url || '';
+      const sub = document.createElement('div');
+      sub.className = 'ai-match-sub';
+      const domSpan = document.createElement('span');
+      domSpan.textContent = m.domain || '';
+      sub.appendChild(domSpan);
+      if (m.topic) {
+        const tp = document.createElement('span');
+        tp.className = 'ai-tag';
+        tp.textContent = m.topic;
+        sub.appendChild(tp);
+      }
+      if (m.reason) {
+        const rs = document.createElement('span');
+        rs.textContent = `· ${m.reason}`;
+        sub.appendChild(rs);
+      }
+      body.append(tit, sub);
+      row.append(chk, body);
+      list.appendChild(row);
+    }
+
+    btnSel.addEventListener('click', () => applySelectionInBoard(Array.from(pickedSet), lang));
+    btnOpen.addEventListener('click', async () => {
+      const picked = matches.filter((m) => pickedSet.has(m.id));
+      await restoreSelectedItems(picked, { sleepInactive: true, popFromGhost: false });
+    });
+    btnWs.addEventListener('click', async () => {
+      const defName = aiAnalyzeState.suggested_workspace || pAn.querySelector('#aiQuery').value.trim().slice(0, 32) || 'KI-Auswahl';
+      const name = prompt(t('promptNewWs', {}, lang), defName);
+      if (!name || !name.trim()) return;
+      const picked = matches.filter((m) => pickedSet.has(m.id));
+      const cnt = await assignItemsToWorkspace(picked, name.trim(), [], lang);
+      toast(t('aiOrgApplied', { w: 1, t: cnt }, lang));
+      await refreshAll();
+    });
+
+    syncBar();
+    bar.append(btnSel, btnOpen, btnWs);
+    resDiv.append(bar, list);
+    out.appendChild(resDiv);
+  };
+
+  pAn.querySelector('#aiAnRun').addEventListener('click', async () => {
+    const query = pAn.querySelector('#aiQuery').value.trim();
+    if (!query || aiBusy) return;
+    const scope = pAn.querySelector('#aiAnScope').value;
+    const days = Number(pAn.querySelector('#aiAnDays').value) || 0;
+    aiBusy = true;
+    aiAnalyzeState = { loading: true };
+    renderAnOut();
+    try {
+      const r = await fetch(`${companionBaseUrl()}/api/ai/analyze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query,
+          scope,
+          days,
+          lang,
+          tabs: buildAiTabsPayload(scope)
+        })
+      });
+      aiAnalyzeState = await r.json();
+    } catch (e) {
+      aiAnalyzeState = { ok: false, error: e.message };
+    } finally {
+      aiBusy = false;
+      renderAnOut();
+    }
+  });
+  renderAnOut();
+
+  // --- Panel 2: Structural Organizer (Preview -> Apply) ---
+  const pOrg = document.createElement('div');
+  pOrg.className = 'ai-panel';
+  pOrg.innerHTML = `
+    <div>
+      <div class="ai-card-title">${t('aiOrgTitle', {}, lang)}</div>
+      <div class="ai-card-sub">${t('aiOrgDesc', {}, lang)}</div>
+    </div>
+    <input type="text" id="aiOrgHint" placeholder="${t('aiOrgHintPh', {}, lang)}" />
+    <div class="ai-inline-row">
+      <select id="aiOrgScope">
+        <option value="ghost">${t('aiScopeGhost', {}, lang)}</option>
+        <option value="all">${t('aiScopeAll', {}, lang)}</option>
+      </select>
+      <select id="aiOrgDays">
+        <option value="7">${t('aiDays7', {}, lang)}</option>
+        <option value="30" selected>${t('aiDays30', {}, lang)}</option>
+        <option value="0">${t('aiDaysAll', {}, lang)}</option>
+      </select>
+      <button type="button" id="aiOrgRun" class="primary">${t('aiRunOrg', {}, lang)}</button>
+    </div>
+    <div id="aiOrgOut"></div>
+  `;
+
+  const renderOrgOut = () => {
+    const out = pOrg.querySelector('#aiOrgOut');
+    out.innerHTML = '';
+    if (!aiOrgState) return;
+    if (aiOrgState.loading) {
+      const m = document.createElement('div');
+      m.className = 'ai-status-msg ok';
+      m.textContent = t('aiRunning', {}, lang);
+      out.appendChild(m);
+      return;
+    }
+    if (!aiOrgState.ok) {
+      const m = document.createElement('div');
+      m.className = 'ai-status-msg err';
+      m.textContent = t('aiErrPrefix', { err: aiOrgState.error || 'Error' }, lang);
+      out.appendChild(m);
+      return;
+    }
+    const resDiv = document.createElement('div');
+    resDiv.className = 'ai-result';
+    const meta = document.createElement('div');
+    meta.className = 'ai-meta';
+    meta.textContent = t('aiMetaInfo', {
+      model: aiOrgState.model || 'local',
+      n: aiOrgState.total_candidates || 0,
+      ms: aiOrgState.elapsed_ms || 0
+    }, lang);
+    resDiv.appendChild(meta);
+    if (aiOrgState.summary) {
+      const sum = document.createElement('div');
+      sum.className = 'ai-summary';
+      sum.textContent = aiOrgState.summary;
+      resDiv.appendChild(sum);
+    }
+
+    const clusters = aiOrgState.clusters || [];
+    const clusterControls = [];
+    for (const cl of clusters) {
+      const card = document.createElement('div');
+      card.className = 'ai-cluster-card';
+      const head = document.createElement('div');
+      head.className = 'ai-cluster-head';
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = true;
+      const nameInp = document.createElement('input');
+      nameInp.type = 'text';
+      nameInp.value = cl.name;
+      const cnt = document.createElement('span');
+      cnt.className = 'sb-cnt';
+      cnt.textContent = String(cl.count || (cl.items || []).length);
+      head.append(chk, nameInp, cnt);
+      card.appendChild(head);
+
+      if (cl.tags?.length) {
+        const tgRow = document.createElement('div');
+        tgRow.className = 'ai-cluster-tags';
+        for (const tg of cl.tags) {
+          const sp = document.createElement('span');
+          sp.className = 'ai-tag';
+          sp.textContent = `#${tg}`;
+          tgRow.appendChild(sp);
+        }
+        card.appendChild(tgRow);
+      }
+      if (cl.rationale) {
+        const rat = document.createElement('div');
+        rat.className = 'ai-cluster-rat';
+        rat.textContent = cl.rationale;
+        card.appendChild(rat);
+      }
+      if (cl.items?.length) {
+        const det = document.createElement('details');
+        const sm = document.createElement('summary');
+        sm.className = 'ai-meta';
+        sm.style.cursor = 'pointer';
+        sm.textContent = `${cl.items.length} Tabs anzeigen`;
+        det.appendChild(sm);
+        const ul = document.createElement('ul');
+        ul.className = 'ai-cluster-preview';
+        for (const it of cl.items.slice(0, 12)) {
+          const li = document.createElement('li');
+          li.textContent = `${it.title || it.domain} (${it.domain})`;
+          ul.appendChild(li);
+        }
+        det.appendChild(ul);
+        card.appendChild(det);
+      }
+      clusterControls.push({ chk, nameInp, cl });
+      resDiv.appendChild(card);
+    }
+
+    if (clusters.length) {
+      const btnApply = document.createElement('button');
+      btnApply.className = 'primary';
+      btnApply.textContent = t('aiApplyOrg', {}, lang);
+      btnApply.addEventListener('click', async () => {
+        let wsCount = 0;
+        let tabCount = 0;
+        for (const { chk, nameInp, cl } of clusterControls) {
+          if (!chk.checked) continue;
+          const nm = nameInp.value.trim() || cl.name;
+          wsCount++;
+          tabCount += await assignItemsToWorkspace(cl.items || [], nm, cl.tags || [], lang);
+        }
+        toast(t('aiOrgApplied', { w: wsCount, t: tabCount }, lang));
+        await refreshAll();
+      });
+      resDiv.appendChild(btnApply);
+    }
+
+    if (aiOrgState.cleanup?.length) {
+      const cln = document.createElement('div');
+      cln.className = 'ai-cluster-card';
+      const title = document.createElement('div');
+      title.style.fontWeight = '700';
+      title.style.fontSize = '12.2px';
+      title.textContent = t('aiCleanupTitle', { n: aiOrgState.cleanup.length }, lang);
+      cln.appendChild(title);
+      if (aiOrgState.cleanup_reason) {
+        const rat = document.createElement('div');
+        rat.className = 'ai-cluster-rat';
+        rat.textContent = aiOrgState.cleanup_reason;
+        cln.appendChild(rat);
+      }
+      const btnCln = document.createElement('button');
+      btnCln.className = 'sm';
+      btnCln.textContent = t('aiSelectCleanup', {}, lang);
+      btnCln.addEventListener('click', () => applySelectionInBoard(aiOrgState.cleanup_ids || [], lang));
+      cln.appendChild(btnCln);
+      resDiv.appendChild(cln);
+    }
+
+    out.appendChild(resDiv);
+  };
+
+  pOrg.querySelector('#aiOrgRun').addEventListener('click', async () => {
+    if (aiBusy) return;
+    const scope = pOrg.querySelector('#aiOrgScope').value;
+    const days = Number(pOrg.querySelector('#aiOrgDays').value) || 0;
+    const instruction = pOrg.querySelector('#aiOrgHint').value.trim();
+    aiBusy = true;
+    aiOrgState = { loading: true };
+    renderOrgOut();
+    try {
+      const r = await fetch(`${companionBaseUrl()}/api/ai/organize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scope,
+          days,
+          instruction,
+          lang,
+          tabs: buildAiTabsPayload(scope)
+        })
+      });
+      aiOrgState = await r.json();
+    } catch (e) {
+      aiOrgState = { ok: false, error: e.message };
+    } finally {
+      aiBusy = false;
+      renderOrgOut();
+    }
+  });
+  renderOrgOut();
+
+  grid.append(pAn, pOrg);
+  wrap.appendChild(grid);
+  container.appendChild(wrap);
 }
 
 function sbRangeStartMs(key) {
@@ -3196,6 +4078,62 @@ document.getElementById('btnAutoFreeze')?.addEventListener('click', async () => 
     if (sFreeze) sFreeze.checked = prev;
     toast('❌ Error saving setting');
   }
+});
+
+async function stepAutoMinutes(field, delta) {
+  if (!settings) return;
+  const lang = getLang(settings.lang);
+  const isSleep = field === 'softDiscardMinutes';
+  const minBound = 5;
+  const maxBound = isSleep ? 240 : 480;
+  const fallback = isSleep ? 15 : 45;
+  const prev = Number(settings[field]) || fallback;
+  const next = Math.max(minBound, Math.min(maxBound, prev + delta));
+  if (next === prev) return;
+  settings[field] = next;
+  updateAutoFreezeBtn();
+  const inp = document.getElementById(isSleep ? 'sDiscardMin' : 'sFreezeMin');
+  if (inp) inp.value = String(next);
+  const on = !!(isSleep ? settings.softDiscardEnabled : settings.autoFreezeEnabled);
+  const stateLabel = t(on ? 'popOn' : 'popOff', {}, lang);
+  toast(t(isSleep ? 'popUpdatedSleep' : 'popUpdatedOffload', { state: stateLabel, min: next }, lang));
+  try {
+    settings = await saveSettings({ [field]: next });
+    updateAutoFreezeBtn();
+  } catch {
+    settings[field] = prev;
+    updateAutoFreezeBtn();
+    if (inp) inp.value = String(prev);
+    toast('❌ Error saving setting');
+  }
+}
+
+document.getElementById('btnAutoSleepDec')?.addEventListener('click', () => stepAutoMinutes('softDiscardMinutes', -5));
+document.getElementById('btnAutoSleepInc')?.addEventListener('click', () => stepAutoMinutes('softDiscardMinutes', 5));
+document.getElementById('btnAutoFreezeDec')?.addEventListener('click', () => stepAutoMinutes('autoFreezeMinutes', -5));
+document.getElementById('btnAutoFreezeInc')?.addEventListener('click', () => stepAutoMinutes('autoFreezeMinutes', 5));
+
+const sbWsToggle = document.getElementById('sbWsToggle');
+sbWsToggle?.addEventListener('click', () => {
+  sbWsOpen = !sbWsOpen;
+  localStorage.setItem('gt_sb_ws_open', sbWsOpen ? '1' : '0');
+  syncSidebarCollapseDOM();
+});
+sbWsToggle?.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  sbWsToggle.classList.add('drop-over');
+  if (!sbWsOpen) {
+    sbWsOpen = true;
+    syncSidebarCollapseDOM();
+  }
+});
+sbWsToggle?.addEventListener('dragleave', () => sbWsToggle.classList.remove('drop-over'));
+sbWsToggle?.addEventListener('drop', () => sbWsToggle.classList.remove('drop-over'));
+
+document.getElementById('sbTagsToggle')?.addEventListener('click', () => {
+  sbTagsOpen = !sbTagsOpen;
+  localStorage.setItem('gt_sb_tags_open', sbTagsOpen ? '1' : '0');
+  syncSidebarCollapseDOM();
 });
 
 document.getElementById('searchInput').addEventListener('input', () => renderMain());

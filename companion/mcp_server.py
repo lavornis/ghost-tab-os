@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import ai_engine
 import backup_manager
 import obsidian_sync
 import vault
@@ -110,6 +111,11 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "ghost_tab_ai_status",
+        "description": "Return configured local-first AI provider status (keys masked) and automatic Obsidian daily sync schedule.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 
@@ -190,6 +196,18 @@ def _handle_tool(name: str, args: dict[str, Any]) -> Any:
             "count": res["count"],
             "truncated": truncated,
             "data": text[:max_chars] if truncated else text,
+        }
+    if name == "ghost_tab_ai_status":
+        cfg = vault.load_config()
+        return {
+            "ai": ai_engine.get_public_ai_config(cfg),
+            "obsidian_auto_sync": {
+                "enabled": bool(cfg.get("obsidian_auto_sync_enabled", False)),
+                "interval_hours": int(cfg.get("obsidian_auto_sync_interval_hours") or 24),
+                "days": int(cfg.get("obsidian_auto_sync_days") or 14),
+                "last_sync_ts": int(cfg.get("obsidian_last_sync_ts") or 0),
+                "vault": str(obsidian_sync.get_obsidian_vault_path() or ""),
+            },
         }
     raise ValueError(f"Unknown tool: {name}")
 

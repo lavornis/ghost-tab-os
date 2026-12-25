@@ -123,6 +123,16 @@ def extract_http_endpoints() -> str:
         "/api/thaw-constellation": "Stellt eine gesamte Tab-Konstellation im neuen Fenster wieder her",
         "/api/reaper/tick": "Führt sofort einen Idle/RAM-Reaper-Prüflauf aus",
         "/api/bridge/update-extension": "Aktualisiert die lokale Extension aus GitHub Releases",
+        "/api/bridge/protected-tabs": "Übermittelt geschützte Tabs (Audio/Video/Whitelist) von der Extension an den Reaper",
+        "/api/merge-windows": "Fasst alle offenen Fenster unter Schutz laufender Medien in einem Fenster zusammen",
+        "/api/domain-stats": "Liefert nach Basis-Domain (eTLD+1) gruppierte Besuchsstatistiken",
+        "/api/domain-stats/urls": "Liefert die konkreten URLs hinter einer Top-Domain-Gruppe",
+        "/api/ai/config": "Liest/speichert die Local-First-KI-Konfiguration (API-Key immer maskiert)",
+        "/api/ai/models": "Listet verfügbare Modelle vom lokalen/externen LLM-Server",
+        "/api/ai/test": "Testet Verbindung & Latenz zum konfigurierten KI-Modell",
+        "/api/ai/analyze": "Analysiert Tabs/Vault per LLM und liefert anklickbare Treffer-Auswahl",
+        "/api/ai/organize": "Schlägt thematische Workspace-Cluster, Tags & Aufräum-Kandidaten vor",
+        "/api/ai/apply-organization": "Wendet bestätigte Workspace-/Tag-Zuordnungen im Companion-Vault an",
     }
     for ep in gets:
         lines.append(f"| `GET` | `{ep}` | {desc_map.get(ep, 'API-Endpunkt')} |")

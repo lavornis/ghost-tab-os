@@ -1,7 +1,7 @@
 # <img src="docs/store-assets/store-icon-128x128.png" width="38" align="absmiddle" alt="Ghost-Tab OS" /> Ghost-Tab OS — Visual Zero-RAM Tab & Bookmark Suite
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v1.9.6` · **Stand:** 25.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v2.0.0` · **Stand:** 25.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 **Behalte 1.000+ Tabs und 200.000+ Lesezeichen mit echten Seiten-Vorschaubildern, < 10 ms Volltextsuche, Obsidian-Sync & KI-MCP-Server — bei ~0 MB Browser-RAM. 100 % lokal, kostenlos, ohne Account.**
@@ -16,12 +16,17 @@
 ## Aktuelle Downloads
 <!-- AUTO:DOWNLOAD_LINKS:START -->
 - **Chrome Web Store (1-Klick-Installation für Chrome / Comet / Brave / Edge):** [Im Chrome Web Store installieren](https://chromewebstore.google.com/detail/pnhcdbbkpgjloekhmadcnpljadglbgnb)
-- **Chrome / Comet / Brave / Edge Extension (ZIP):** [`ghost-tab-os-extension-v1.9.6.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
-- **Firefox Extension (AMO / Developer Edition / Unpacked):** [`ghost-tab-os-firefox-v1.9.6.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
+- **Chrome / Comet / Brave / Edge Extension (ZIP):** [`ghost-tab-os-extension-v2.0.0.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
+- **Firefox Extension (AMO / Developer Edition / Unpacked):** [`ghost-tab-os-firefox-v2.0.0.zip`](https://github.com/lavornis/ghost-tab-os/releases/latest)
 - **macOS Companion (Apple Silicon & Intel):** [`ghost-tab-companion-macos-arm64`](https://github.com/lavornis/ghost-tab-os/releases/latest) / `macos-x64`
 - **Windows Companion (64-bit):** [`ghost-tab-companion-windows-x64.exe`](https://github.com/lavornis/ghost-tab-os/releases/latest)
 - **Linux Companion (64-bit / ARM64):** [`ghost-tab-companion-linux-x64`](https://github.com/lavornis/ghost-tab-os/releases/latest)
 <!-- AUTO:DOWNLOAD_LINKS:END -->
+
+## Highlights in v2.0
+- **✨ Local-First KI-Assistent & Struktur-Sortierer (`companion/ai_engine.py`):** Analysiert Tabs & Vault auf Zuruf (direkt weiterverwendbare Treffer-Auswahl) und schlägt automatisch thematische Workspaces, Tags & Aufräum-Kandidaten vor — **100 % privat mit lokalen Modellen** (**oMLX** auf Apple Silicon, **Ollama** mit `qwen3:8b`/`gemma3:4b`, **LM Studio**). Zusätzlich OpenAI-kompatibel (Ollama Cloud, OpenRouter, OpenAI), Google Gemini & Anthropic Claude.
+- **📝 Automatischer täglicher Obsidian-Digest-Sync:** Intervallgesteuerter Hintergrund-Export direkt über den Companion (ohne dass `Obsidian.app` offen sein muss), inkl. `private: true` / `publish: false` / URL-Token-Redaction.
+- **🧭 Kompaktes Visual Board:** Aktionen & 2-Stufen-RAM-Steuerung (`Auto-Schlaf` / `Auto-Auslagern` + `−`/`+` 5-Minuten-Tasten) ganz oben, einklappbare Workspaces (Drag-&-Drop bleibt erhalten) und kompakte Themen-Chips.
 
 ## Komponenten im Monorepo
 - `extension/` — Universelle Manifest-V3-Browser-Erweiterung (Chrome, Comet, Brave, Edge, Arc, Vivaldi, Firefox) mit echten WebP-Screenshots, 2-Stufen-RAM-Schutz (`discard` + `auto-freeze`), Workspaces, Context-Swap, Chrome Tab-Gruppen, Side Panel / Sidebar & Omnibox (`gt …`).
