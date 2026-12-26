@@ -399,25 +399,199 @@ async function syncProtectedTabsToCompanion() {
   } catch {}
 }
 
-async function freezeInactiveWindows() {
-  const settings = await getSettings();
-  const currentWin = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
-  const allWins = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
-  let totalSaved = 0;
-  let windowsClosed = 0;
-  for (const w of allWins) {
-    if (currentWin && w.id === currentWin.id) continue;
-    if (settings.keepAudible && (w.tabs || []).length) {
-      const mediaFlags = await Promise.all((w.tabs || []).map((t) => isTabPlayingMedia(t)));
-      if (mediaFlags.some(Boolean)) continue;
+async function isProtectedOffloadTab(tab, settings) {
+  if (!tab || isSpecialUrl(tab.url)) return true;
+  if (settings.keepPinned && tab.pinned) return true;
+  if (isWhitelisted(tab.url, settings)) return true;
+  if (settings.keepAudible && (await isTabPlayingMedia(tab))) return true;
+  return false;
+}
+
+async function freezeTabSubset(windowId, subsetTabs, { closeTabIds = [], closeWindowIfEmpty = false, customName = '' } = {}) {
+  const eligible = (subsetTabs || []).filter((t) => t && !isSpecialUrl(t.url));
+  if (!eligible.length) {
+    if (closeWindowIfEmpty) {
+      await chrome.windows.remove(windowId).catch(() => {});
+    } else if (closeTabIds.length) {
+      await chrome.tabs.remove(closeTabIds).catch(() => {});
     }
-    const res = await freezeWindow(w.id, '', true);
-    if (res.saved > 0) {
-      totalSaved += res.saved;
-      windowsClosed++;
-    }
+    return { saved: 0, workspace: null };
   }
-  return { saved: totalSaved, windowsClosed };
+
+  const wsId = makeId('ws');
+  const wsName = customName.trim() || makeWorkspaceName(eligible);
+  const groupMap = await getTabGroupMap();
+  const liveThumbs = await getAllLiveThumbsMap();
+
+  const activeTab = eligible.find((t) => t.active);
+  if (activeTab) {
+    const fresh = await captureActiveTabPreview(activeTab);
+    if (fresh) liveThumbs.set(activeTab.id, { ...fresh, url: activeTab.url });
+  }
+
+  let savedCount = 0;
+  for (const t of eligible) {
+    let cached = liveThumbs.get(t.id);
+    const hasMatch = cached && cached.url === t.url;
+    if ((!hasMatch || !cached.screenshot) && !t.active && !t.discarded && t.id) {
+      const bgMeta = await extractPageMeta(t.id);
+      if (bgMeta.ogImage || bgMeta.excerpt) {
+        cached = {
+          url: t.url,
+          screenshot: (hasMatch && cached.screenshot) || bgMeta.ogImage || '',
+          excerpt: (hasMatch && cached.excerpt) || bgMeta.excerpt || '',
+          scrollY: (hasMatch && cached.scrollY) || bgMeta.scrollY || 0
+        };
+      }
+    }
+    const finalMatch = cached && cached.url === t.url;
+    const grp = t.groupId && t.groupId !== -1 ? groupMap.get(t.groupId) : null;
+    const savedRec = await putGhostTab({
+      url: t.url,
+      title: t.title,
+      favIconUrl: t.favIconUrl || '',
+      screenshot: finalMatch ? cached.screenshot : '',
+      excerpt: finalMatch ? cached.excerpt : '',
+      scrollY: finalMatch ? cached.scrollY : 0,
+      workspaceId: wsId,
+      workspaceName: wsName,
+      groupTitle: grp?.title || '',
+      groupColor: grp?.color || '',
+      pinned: !!t.pinned,
+      wasActive: !!t.active
+    });
+    syncTabToCompanion(savedRec);
+    savedCount++;
+  }
+
+  const ws = await putWorkspace({ id: wsId, name: wsName, tabCount: savedCount, createdAt: Date.now() });
+
+  const idsToClose = closeTabIds.filter(Boolean);
+  if (closeWindowIfEmpty) {
+    try {
+      await chrome.windows.remove(windowId);
+    } catch {
+      if (idsToClose.length) await chrome.tabs.remove(idsToClose).catch(() => {});
+    }
+  } else if (idsToClose.length) {
+    await chrome.tabs.remove(idsToClose).catch(() => {});
+  }
+  for (const tid of idsToClose) await deleteLiveThumb(tid);
+
+  return { saved: savedCount, workspace: ws };
+}
+
+const VALID_OFFLOAD_MODES = new Set(['keep_active_tab', 'keep_current_window', 'keep_window_active_tabs_merge']);
+
+async function manualOffloadNow(modeOverride = '') {
+  const settings = await getSettings();
+  const rawMode = VALID_OFFLOAD_MODES.has(modeOverride)
+    ? modeOverride
+    : (VALID_OFFLOAD_MODES.has(settings.manualOffloadMode) ? settings.manualOffloadMode : 'keep_current_window');
+  const allWins = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
+  const focused = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] }).catch(() => null);
+  const currentWin = (focused && allWins.some((w) => w.id === focused.id) ? focused : null) || allWins[0];
+  if (!currentWin) return { mode: rawMode, saved: 0, windowsClosed: 0, movedActiveTabs: 0 };
+
+  let saved = 0;
+  let windowsClosed = 0;
+  let movedActiveTabs = 0;
+
+  if (rawMode === 'keep_active_tab') {
+    const activeTab = (currentWin.tabs || []).find((t) => t.active);
+    for (const w of allWins) {
+      const tabs = w.tabs || [];
+      const toFreeze = [];
+      for (const t of tabs) {
+        if (w.id === currentWin.id && activeTab && t.id === activeTab.id) continue;
+        if (await isProtectedOffloadTab(t, settings)) continue;
+        toFreeze.push(t);
+      }
+      if (!toFreeze.length) continue;
+      const remainingCount = tabs.length - toFreeze.length;
+      const res = await freezeTabSubset(w.id, toFreeze, {
+        closeTabIds: toFreeze.map((t) => t.id),
+        closeWindowIfEmpty: remainingCount === 0
+      });
+      saved += res.saved;
+      if (remainingCount === 0) windowsClosed++;
+    }
+  } else if (rawMode === 'keep_current_window') {
+    for (const w of allWins) {
+      if (w.id === currentWin.id) continue;
+      const tabs = w.tabs || [];
+      const toFreeze = [];
+      for (const t of tabs) {
+        if (await isProtectedOffloadTab(t, settings)) continue;
+        toFreeze.push(t);
+      }
+      if (!toFreeze.length) continue;
+      const remainingCount = tabs.length - toFreeze.length;
+      const res = await freezeTabSubset(w.id, toFreeze, {
+        closeTabIds: toFreeze.map((t) => t.id),
+        closeWindowIfEmpty: remainingCount === 0
+      });
+      saved += res.saved;
+      if (remainingCount === 0) windowsClosed++;
+    }
+  } else if (rawMode === 'keep_window_active_tabs_merge') {
+    for (const w of allWins) {
+      if (w.id === currentWin.id) continue;
+      const tabs = w.tabs || [];
+      const winActive = tabs.find((t) => t.active);
+      const toFreeze = [];
+      for (const t of tabs) {
+        if (winActive && t.id === winActive.id) continue;
+        if (await isProtectedOffloadTab(t, settings)) continue;
+        toFreeze.push(t);
+      }
+      const freezeIdSet = new Set(toFreeze.map((t) => t.id));
+      if (toFreeze.length) {
+        const res = await freezeTabSubset(w.id, toFreeze, {
+          closeTabIds: toFreeze.map((t) => t.id),
+          closeWindowIfEmpty: false
+        });
+        saved += res.saved;
+      }
+
+      if (w.incognito === currentWin.incognito) {
+        const remaining = tabs.filter((t) => t.id && !freezeIdSet.has(t.id));
+        const moveIds = remaining.map((t) => t.id);
+        const pinnedIds = remaining.filter((t) => t.pinned).map((t) => t.id);
+        let movedHere = 0;
+        if (moveIds.length) {
+          try {
+            await chrome.tabs.move(moveIds, { windowId: currentWin.id, index: -1 });
+            movedHere = moveIds.length;
+          } catch {
+            for (const tid of moveIds) {
+              try {
+                await chrome.tabs.move(tid, { windowId: currentWin.id, index: -1 });
+                movedHere++;
+              } catch {}
+            }
+          }
+          for (const pid of pinnedIds) {
+            await chrome.tabs.update(pid, { pinned: true }).catch(() => {});
+          }
+        }
+        if (winActive && remaining.some((t) => t.id === winActive.id) && movedHere > 0) {
+          movedActiveTabs++;
+        }
+        if (movedHere === remaining.length) {
+          windowsClosed++;
+        }
+      }
+    }
+    await chrome.windows.update(currentWin.id, { focused: true }).catch(() => {});
+  }
+
+  await updateBadge();
+  return { mode: rawMode, saved, windowsClosed, movedActiveTabs };
+}
+
+async function freezeInactiveWindows() {
+  return await manualOffloadNow('keep_current_window');
 }
 
 async function thawGhostTab(id, openInNewWindow = false, background = false, popFromGhost = true) {
@@ -1184,7 +1358,7 @@ chrome.commands.onCommand.addListener(async (cmd) => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (tab) await freezeSingleTab(tab, '', 'Schnell-Freeze', true);
   } else if (cmd === 'freeze-inactive') {
-    await freezeInactiveWindows();
+    await manualOffloadNow();
   }
 });
 
@@ -1252,6 +1426,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return { ok: true, ...(await freezeWindow(msg.windowId, msg.name || '', msg.closeAfter !== false)) };
         case 'FREEZE_INACTIVE_WINDOWS':
           return { ok: true, ...(await freezeInactiveWindows()) };
+        case 'MANUAL_OFFLOAD_NOW':
+          return { ok: true, ...(await manualOffloadNow(String(msg.mode || ''))) };
         case 'SNAPSHOT_ALL_WINDOWS': {
           const wins = await chrome.windows.getAll({ windowTypes: ['normal'] });
           let saved = 0;

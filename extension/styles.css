@@ -155,6 +155,19 @@ aside.sidebar {
 .sb-comp-row { display: flex; gap: 4px; }
 .sb-comp-row button { flex: 1; }
 .sb-full-btn { width: 100%; justify-content: center; }
+.sb-offload-box { display: flex; flex-direction: column; gap: 3px; }
+.sb-mode-seg {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 2px;
+}
+.sb-mode-opt {
+  font-size: 9.6px; padding: 3px 2px; justify-content: center; text-align: center;
+  border: none; background: transparent; color: var(--muted); border-radius: 5px;
+  font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.sb-mode-opt:hover { background: var(--hover); color: var(--text); }
+.sb-mode-opt.active { background: var(--accent); color: #fff; font-weight: 700; }
+.sb-mode-opt.active:hover { background: var(--accent); color: #fff; }
 .sb-collapse-head {
   background: transparent; border: none; width: 100%; padding: 4px 7px; border-radius: 7px;
   display: flex; align-items: center; justify-content: space-between; gap: 6px;

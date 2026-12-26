@@ -20,12 +20,25 @@ function nextStepValue(cur, dir, min, max) {
   return Math.min(max, Math.max(min, cur + dir * step));
 }
 
+function offloadModeShortLabel(mode) {
+  if (mode === 'keep_active_tab') return t('offloadModeTabShort', {}, curLang);
+  if (mode === 'keep_window_active_tabs_merge') return t('offloadModeMergeShort', {}, curLang);
+  return t('offloadModeWinShort', {}, curLang);
+}
+
+function offloadModeDesc(mode) {
+  if (mode === 'keep_active_tab') return t('offloadModeTabDesc', {}, curLang);
+  if (mode === 'keep_window_active_tabs_merge') return t('offloadModeMergeDesc', {}, curLang);
+  return t('offloadModeWinDesc', {}, curLang);
+}
+
 function renderAutoControls() {
   if (!curSettings) return;
   const s1On = !!curSettings.softDiscardEnabled;
   const s1Min = clampMin(curSettings.softDiscardMinutes, 2, 720, 15);
   const s2On = !!curSettings.autoFreezeEnabled;
   const s2Min = clampMin(curSettings.autoFreezeMinutes, 5, 1440, 45);
+  const mode = curSettings.manualOffloadMode || 'keep_current_window';
 
   const b1 = document.getElementById('btnPopSleep');
   const i1 = document.getElementById('inpSleepMin');
@@ -42,6 +55,14 @@ function renderAutoControls() {
     b2.classList.toggle('is-on', s2On);
   }
   if (i2) i2.value = String(s2Min);
+
+  const badge = document.getElementById('popOffloadModeBadge');
+  if (badge) badge.textContent = offloadModeShortLabel(mode);
+  const nowBtn = document.getElementById('btnOffloadNow');
+  if (nowBtn) nowBtn.title = offloadModeDesc(mode);
+  document.querySelectorAll('.mode-opt[data-offload-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.offloadMode === mode);
+  });
 }
 
 async function patchAutoSetting(patch, stageKey) {
@@ -191,15 +212,39 @@ document.getElementById('btnSidePanel').addEventListener('click', async () => {
   }
 });
 
+document.querySelectorAll('.mode-opt[data-offload-mode]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const mode = btn.dataset.offloadMode || 'keep_current_window';
+    curSettings = await saveSettings({ manualOffloadMode: mode });
+    renderAutoControls();
+    showMsg(t('toastOffloadModeSet', { mode: offloadModeShortLabel(mode) }, curLang));
+  });
+});
+
+document.getElementById('btnOffloadNow')?.addEventListener('click', async () => {
+  const mode = curSettings?.manualOffloadMode || 'keep_current_window';
+  const r = await chrome.runtime.sendMessage({ type: 'MANUAL_OFFLOAD_NOW', mode });
+  if (r?.saved || r?.movedActiveTabs || r?.windowsClosed) {
+    if (mode === 'keep_window_active_tabs_merge') {
+      showMsg(t('toastOffloadMerged', { s: r.saved || 0, m: r.movedActiveTabs || 0 }, curLang));
+    } else {
+      showMsg(t('toastOffloadDone', { s: r.saved || 0, w: r.windowsClosed || 0 }, curLang));
+    }
+  } else {
+    showMsg(t('toastOffloadNone', { mode: offloadModeShortLabel(mode) }, curLang));
+  }
+  refreshStats();
+});
+
 document.getElementById('btnFreezeCur').addEventListener('click', async () => {
   const r = await chrome.runtime.sendMessage({ type: 'FREEZE_CURRENT_TAB' });
   showMsg(r?.ok ? t('popupTabFrozen', {}, curLang) : t('popupSpecialTab', {}, curLang));
   refreshStats();
 });
 
-document.getElementById('btnFreezeInactive').addEventListener('click', async () => {
-  const r = await chrome.runtime.sendMessage({ type: 'FREEZE_INACTIVE_WINDOWS' });
-  showMsg(t('toastFreezeInactive', { s: r.saved || 0, w: r.windowsClosed || 0 }, curLang));
+document.getElementById('btnSnapshotAll')?.addEventListener('click', async () => {
+  const r = await chrome.runtime.sendMessage({ type: 'SNAPSHOT_ALL_WINDOWS' });
+  showMsg(t('toastSnapAll', { s: r.saved || 0, w: r.windows || 0 }, curLang));
   refreshStats();
 });
 
@@ -256,7 +301,7 @@ async function loadPopupFolders(q = '') {
   lastPopupFolders = found;
   box.innerHTML = '';
   const qTrim = String(q || '').trim();
-  const list = found.slice(0, 8).map((f) => ({ label: `📁 ${f.name}`, path: f.path, title: f.path }));
+  const list = found.slice(0, 6).map((f) => ({ label: `📁 ${f.name}`, path: f.path, title: f.path }));
   if (qTrim && !list.some((x) => x.path.toLowerCase() === qTrim.toLowerCase())) {
     list.push({ label: `＋ ${qTrim}`, path: qTrim, title: qTrim });
   }

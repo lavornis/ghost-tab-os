@@ -348,7 +348,21 @@ export const DICT = {
     setObsNever: 'noch nie über API',
     setObsSave: '💾 Obsidian speichern',
     setObsSyncNow: '📝 Jetzt syncen',
-    setObsSaved: '💾 Obsidian Auto-Sync gespeichert!'
+    setObsSaved: '💾 Obsidian Auto-Sync gespeichert!',
+    offloadNowBtn: '👻 Sofort auslagern',
+    offloadModeLabel: 'Modus für „Sofort auslagern“',
+    offloadModeTabShort: 'Akt. Tab',
+    offloadModeWinShort: 'Akt. Fenster',
+    offloadModeMergeShort: 'Aktive vereinen',
+    offloadModeTabDesc: 'Alle Fenster & Tabs bis auf den gerade aktiven Tab auslagern',
+    offloadModeWinDesc: 'Nur alle anderen Fenster auslagern — aktuelles Fenster bleibt komplett',
+    offloadModeMergeDesc: 'Andere Fenster auslagern, deren jeweils aktiven Tab ins aktuelle Fenster vereinen',
+    toastOffloadModeSet: '👻 Auslagern-Modus: {mode}',
+    toastOffloadDone: '👻 {s} Tabs ausgelagert · {w} Fenster geschlossen',
+    toastOffloadMerged: '👻 {s} Tabs ausgelagert · {m} aktive Tabs vereint',
+    toastOffloadNone: '✅ Keine auslagerbaren Tabs für „{mode}“',
+    confirmOffloadNow: 'Jetzt auslagern ({mode})?\n{desc}',
+    popupBtnSnapshot: '📸 Snapshot'
   },
   en: {
     searchPlaceholder: 'Search live tabs, ghost tabs, notes & page text (⌘K)...',
@@ -693,7 +707,21 @@ export const DICT = {
     setObsNever: 'never via API',
     setObsSave: '💾 Save Obsidian',
     setObsSyncNow: '📝 Sync now',
-    setObsSaved: '💾 Obsidian Auto-Sync saved!'
+    setObsSaved: '💾 Obsidian Auto-Sync saved!',
+    offloadNowBtn: '👻 Offload now',
+    offloadModeLabel: 'Instant offload mode',
+    offloadModeTabShort: 'Active tab',
+    offloadModeWinShort: 'Current win',
+    offloadModeMergeShort: 'Merge actives',
+    offloadModeTabDesc: 'Offload all windows & tabs except the currently active tab',
+    offloadModeWinDesc: 'Offload all other windows — keep current window intact',
+    offloadModeMergeDesc: 'Offload other windows’ background tabs & merge each window’s active tab here',
+    toastOffloadModeSet: '👻 Offload mode: {mode}',
+    toastOffloadDone: '👻 Offloaded {s} tabs · {w} window(s) closed',
+    toastOffloadMerged: '👻 Offloaded {s} tabs · merged {m} active tab(s)',
+    toastOffloadNone: '✅ No tabs to offload for “{mode}”',
+    confirmOffloadNow: 'Offload now ({mode})?\n{desc}',
+    popupBtnSnapshot: '📸 Snapshot'
   }
 };
 

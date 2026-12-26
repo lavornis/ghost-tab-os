@@ -559,6 +559,42 @@ async function refreshAll() {
   probeCompanion();
 }
 
+function offloadModeShortLabel(mode, lang) {
+  if (mode === 'keep_active_tab') return t('offloadModeTabShort', {}, lang);
+  if (mode === 'keep_window_active_tabs_merge') return t('offloadModeMergeShort', {}, lang);
+  return t('offloadModeWinShort', {}, lang);
+}
+
+function offloadModeDesc(mode, lang) {
+  if (mode === 'keep_active_tab') return t('offloadModeTabDesc', {}, lang);
+  if (mode === 'keep_window_active_tabs_merge') return t('offloadModeMergeDesc', {}, lang);
+  return t('offloadModeWinDesc', {}, lang);
+}
+
+function updateOffloadModeUI() {
+  if (!settings) return;
+  const lang = getLang(settings.lang);
+  const mode = settings.manualOffloadMode || 'keep_current_window';
+  const shortLbl = offloadModeShortLabel(mode, lang);
+  const desc = offloadModeDesc(mode, lang);
+
+  document.querySelectorAll('.sb-mode-opt[data-offload-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.offloadMode === mode);
+  });
+  const sbNow = document.getElementById('btnSbOffloadNow');
+  if (sbNow) {
+    sbNow.textContent = t('offloadNowBtn', {}, lang);
+    sbNow.title = `${shortLbl}: ${desc}`;
+  }
+  const topBtn = document.getElementById('btnFreezeInactive');
+  if (topBtn) {
+    topBtn.textContent = `${t('offloadNowBtn', {}, lang)} · ${shortLbl}`;
+    topBtn.title = desc;
+  }
+  const sel = document.getElementById('sOffloadMode');
+  if (sel && sel.value !== mode) sel.value = mode;
+}
+
 function updateAutoFreezeBtn() {
   const sLang = getLang(settings?.lang);
   const sleepBtn = document.getElementById('btnAutoSleep');
@@ -569,11 +605,13 @@ function updateAutoFreezeBtn() {
     sleepBtn.classList.toggle('is-on', sOn);
   }
   const btn = document.getElementById('btnAutoFreeze');
-  if (!btn || !settings) return;
-  const on = !!settings.autoFreezeEnabled;
-  const min = Number(settings.autoFreezeMinutes) || 45;
-  btn.textContent = on ? t('autoFreezeOn', { min }, sLang) : t('autoFreezeOff', {}, sLang);
-  btn.classList.toggle('is-on', on);
+  if (btn && settings) {
+    const on = !!settings.autoFreezeEnabled;
+    const min = Number(settings.autoFreezeMinutes) || 45;
+    btn.textContent = on ? t('autoFreezeOn', { min }, sLang) : t('autoFreezeOff', {}, sLang);
+    btn.classList.toggle('is-on', on);
+  }
+  updateOffloadModeUI();
 }
 
 function syncSidebarCollapseDOM() {
@@ -1872,6 +1910,14 @@ function renderMain() {
       <div><label>${t('setStage1Min', {}, lang)}</label><input type="number" id="sDiscardMin" min="2" max="720" value="${settings.softDiscardMinutes}" /></div>
       <label class="row-check"><input type="checkbox" id="sFreeze" ${settings.autoFreezeEnabled ? 'checked' : ''} /> ${t('setStage2Label', {}, lang)}</label>
       <div><label>${t('setStage2Min', {}, lang)}</label><input type="number" id="sFreezeMin" min="5" max="1440" value="${settings.autoFreezeMinutes}" /></div>
+      <div>
+        <label>${t('offloadModeLabel', {}, lang)}</label>
+        <select id="sOffloadMode">
+          <option value="keep_active_tab" ${(settings.manualOffloadMode || 'keep_current_window') === 'keep_active_tab' ? 'selected' : ''}>${t('offloadModeTabShort', {}, lang)} — ${t('offloadModeTabDesc', {}, lang)}</option>
+          <option value="keep_current_window" ${(settings.manualOffloadMode || 'keep_current_window') === 'keep_current_window' ? 'selected' : ''}>${t('offloadModeWinShort', {}, lang)} — ${t('offloadModeWinDesc', {}, lang)}</option>
+          <option value="keep_window_active_tabs_merge" ${(settings.manualOffloadMode || 'keep_current_window') === 'keep_window_active_tabs_merge' ? 'selected' : ''}>${t('offloadModeMergeShort', {}, lang)} — ${t('offloadModeMergeDesc', {}, lang)}</option>
+        </select>
+      </div>
       <div><label>${t('setMaxSnapsLabel', {}, lang)}</label><input type="number" id="sMaxSnaps" min="10" max="500" value="${settings.maxSnapshots || 50}" /></div>
       <label class="row-check"><input type="checkbox" id="sShots" ${settings.captureScreenshots ? 'checked' : ''} /> ${t('setShotsLabel', {}, lang)}</label>
       <label class="row-check"><input type="checkbox" id="sPin" ${settings.keepPinned ? 'checked' : ''} /> ${t('setPinLabel', {}, lang)}</label>
@@ -1902,6 +1948,7 @@ function renderMain() {
         softDiscardMinutes: Math.max(2, Number(box.querySelector('#sDiscardMin').value) || 15),
         autoFreezeEnabled: box.querySelector('#sFreeze').checked,
         autoFreezeMinutes: Math.max(5, Number(box.querySelector('#sFreezeMin').value) || 45),
+        manualOffloadMode: box.querySelector('#sOffloadMode')?.value || 'keep_current_window',
         maxSnapshots: Math.min(500, Math.max(10, Number(box.querySelector('#sMaxSnaps').value) || 50)),
         captureScreenshots: box.querySelector('#sShots').checked,
         keepPinned: box.querySelector('#sPin').checked,
@@ -3955,12 +4002,36 @@ document.getElementById('btnList').addEventListener('click', async () => {
   renderMain();
 });
 
-document.getElementById('btnFreezeInactive').addEventListener('click', async () => {
+async function triggerManualOffload() {
   const lang = getLang(settings?.lang);
-  if (!confirm(t('confirmFreezeInactive', {}, lang))) return;
-  const r = await chrome.runtime.sendMessage({ type: 'FREEZE_INACTIVE_WINDOWS' });
-  toast(t('toastFreezeInactive', { s: r.saved || 0, w: r.windowsClosed || 0 }, lang));
+  const mode = settings?.manualOffloadMode || 'keep_current_window';
+  const shortLbl = offloadModeShortLabel(mode, lang);
+  const desc = offloadModeDesc(mode, lang);
+  if (!confirm(t('confirmOffloadNow', { mode: shortLbl, desc }, lang))) return;
+  const r = await chrome.runtime.sendMessage({ type: 'MANUAL_OFFLOAD_NOW', mode });
+  if (r?.saved || r?.movedActiveTabs || r?.windowsClosed) {
+    if (mode === 'keep_window_active_tabs_merge') {
+      toast(t('toastOffloadMerged', { s: r.saved || 0, m: r.movedActiveTabs || 0 }, lang));
+    } else {
+      toast(t('toastOffloadDone', { s: r.saved || 0, w: r.windowsClosed || 0 }, lang));
+    }
+  } else {
+    toast(t('toastOffloadNone', { mode: shortLbl }, lang));
+  }
   refreshAll();
+}
+
+document.getElementById('btnFreezeInactive')?.addEventListener('click', () => triggerManualOffload());
+document.getElementById('btnSbOffloadNow')?.addEventListener('click', () => triggerManualOffload());
+
+document.querySelectorAll('.sb-mode-opt[data-offload-mode]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const mode = btn.dataset.offloadMode || 'keep_current_window';
+    const lang = getLang(settings?.lang);
+    settings = await saveSettings({ manualOffloadMode: mode });
+    updateOffloadModeUI();
+    toast(t('toastOffloadModeSet', { mode: offloadModeShortLabel(mode, lang) }, lang));
+  });
 });
 
 document.getElementById('btnObsidianSync')?.addEventListener('click', async () => {
@@ -4203,6 +4274,7 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
   if (sDiscardMin) sDiscardMin.value = String(Number(settings.softDiscardMinutes) || 15);
   if (sFreeze) sFreeze.checked = !!settings.autoFreezeEnabled;
   if (sFreezeMin) sFreezeMin.value = String(Number(settings.autoFreezeMinutes) || 45);
+  updateOffloadModeUI();
 });
 
 chrome.runtime.onMessage?.addListener((msg) => {

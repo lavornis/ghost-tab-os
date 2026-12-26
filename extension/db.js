@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS = {
   softDiscardMinutes: 15,
   autoFreezeEnabled: false,  // Stage 2: capture screenshot + close tab into IndexedDB
   autoFreezeMinutes: 45,
+  manualOffloadMode: 'keep_current_window', // 'keep_active_tab' | 'keep_current_window' | 'keep_window_active_tabs_merge'
   crashSnapshotMinutes: 10,
   maxSnapshots: 50,
   captureScreenshots: true,
