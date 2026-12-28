@@ -115,6 +115,8 @@ async function extractPageMeta(tabId) {
     const results = await chrome.scripting.executeScript({
       target: { tabId },
       func: () => {
+        const isGarbage = (s) =>
+          /(javascript is (?:not available|disabled)|please enable javascript|you need to enable javascript|enable cookies|attention required!\s*\|\s*cloudflare|checking your browser)/i.test(s || '');
         const meta =
           document.querySelector('meta[name="description"]')?.content ||
           document.querySelector('meta[property="og:description"]')?.content ||
@@ -124,15 +126,45 @@ async function extractPageMeta(tabId) {
           document.querySelector('meta[name="twitter:image"]')?.content ||
           document.querySelector('meta[property="og:image:url"]')?.content ||
           '';
-        let ogImage = '';
-        if (rawImg) {
+        const toAbsHttp = (u) => {
+          if (!u) return '';
           try {
-            const abs = new URL(rawImg.trim(), location.href).href;
-            if (abs.startsWith('http://') || abs.startsWith('https://')) ogImage = abs;
-          } catch {}
+            const abs = new URL(String(u).trim(), location.href).href;
+            return /^https?:\/\//i.test(abs) ? abs : '';
+          } catch {
+            return '';
+          }
+        };
+        let ogImage = toAbsHttp(rawImg);
+        if (!ogImage) {
+          const xMedia = document.querySelector('article img[src*="pbs.twimg.com/media"], article video[poster]');
+          if (xMedia) ogImage = toAbsHttp(xMedia.getAttribute('poster') || xMedia.currentSrc || xMedia.src);
         }
-        const bodyTxt = (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 600);
-        const excerpt = meta ? `${meta.trim()} — ${bodyTxt}` : bodyTxt;
+        if (!ogImage) {
+          const vidPoster = document.querySelector('video[poster]');
+          if (vidPoster) ogImage = toAbsHttp(vidPoster.getAttribute('poster'));
+        }
+        if (!ogImage) {
+          let bestArea = 0;
+          let bestUrl = '';
+          for (const im of document.querySelectorAll('img')) {
+            const src = toAbsHttp(im.currentSrc || im.src);
+            if (!src || /\.(svg|ico)(\?|$)/i.test(src) || /(avatar|emoji|profile_images|icon|favicon|badge)/i.test(src)) continue;
+            const w = im.naturalWidth || im.width || 0;
+            const h = im.naturalHeight || im.height || 0;
+            if (w >= 180 && h >= 100 && w * h > bestArea) {
+              bestArea = w * h;
+              bestUrl = src;
+            }
+          }
+          ogImage = bestUrl;
+        }
+        const tweetEl = document.querySelector('article [data-testid="tweetText"]');
+        const bodyTxt = tweetEl
+          ? (tweetEl.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 600)
+          : (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+        let excerpt = meta && !isGarbage(meta) ? `${meta.trim()} — ${bodyTxt}` : bodyTxt;
+        if (isGarbage(excerpt)) excerpt = '';
         return { excerpt: excerpt.slice(0, 700), scrollY: Math.round(window.scrollY || 0), ogImage };
       }
     });

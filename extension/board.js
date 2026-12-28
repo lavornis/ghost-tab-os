@@ -454,16 +454,23 @@ async function probeCompanion() {
   }
 }
 
+const GARBAGE_EXCERPT_RE = /(javascript is (?:not available|disabled)|please enable javascript|you need to enable javascript|enable cookies|attention required!\s*\|\s*cloudflare|checking your browser)/i;
+
+function cleanCardExcerpt(txt) {
+  const s = String(txt || '').trim();
+  return GARBAGE_EXCERPT_RE.test(s) ? '' : s;
+}
+
 function getMergedGhosts() {
   if (!companionGhosts.length) return ghosts;
   const byUrl = new Map(companionGhosts.map((c) => [c.url, c]));
   const enriched = ghosts.map((g) => {
     const cmp = byUrl.get(g.url);
-    if (!cmp) return g;
+    if (!cmp) return { ...g, excerpt: cleanCardExcerpt(g.excerpt) };
     return {
       ...g,
       screenshot: g.screenshot || cmp.screenshot || '',
-      excerpt: g.excerpt || cmp.excerpt || '',
+      excerpt: cleanCardExcerpt(g.excerpt) || cleanCardExcerpt(cmp.excerpt) || '',
       favIconUrl: g.favIconUrl || cmp.favIconUrl || '',
       groupCount: Math.max(Number(g.groupCount || 1), Number(cmp.groupCount || 1))
     };
@@ -1011,25 +1018,7 @@ function buildCardElement(item) {
     chk.textContent = '✓';
     thumb.appendChild(chk);
   }
-  if (shot) {
-    const img = document.createElement('img');
-    img.className = 'shot';
-    img.loading = 'lazy';
-    img.src = shot;
-    thumb.appendChild(img);
-
-    const domBadge = document.createElement('span');
-    domBadge.className = 'badge-dom';
-    if (item.favIconUrl) {
-      const f = document.createElement('img');
-      f.src = item.favIconUrl;
-      domBadge.appendChild(f);
-    }
-    const dt = document.createElement('span');
-    dt.textContent = item.domain;
-    domBadge.appendChild(dt);
-    thumb.appendChild(domBadge);
-  } else {
+  const buildFallbackEl = () => {
     const fb = document.createElement('div');
     fb.className = 'v-fallback';
     fb.style.setProperty('--fb1', c1);
@@ -1046,9 +1035,34 @@ function buildCardElement(item) {
     fbh.appendChild(ds);
     const fbt = document.createElement('div');
     fbt.className = 'v-fb-text';
-    fbt.textContent = (item.excerpt || item.title || item.url).slice(0, 170);
+    fbt.textContent = (cleanCardExcerpt(item.excerpt) || item.title || item.url).slice(0, 170);
     fb.append(fbh, fbt);
-    thumb.appendChild(fb);
+    return fb;
+  };
+  if (shot) {
+    const img = document.createElement('img');
+    img.className = 'shot';
+    img.loading = 'lazy';
+    img.src = shot;
+    img.addEventListener('error', () => {
+      thumb.querySelectorAll('.shot, .badge-dom').forEach((n) => n.remove());
+      thumb.prepend(buildFallbackEl());
+    }, { once: true });
+    thumb.appendChild(img);
+
+    const domBadge = document.createElement('span');
+    domBadge.className = 'badge-dom';
+    if (item.favIconUrl) {
+      const f = document.createElement('img');
+      f.src = item.favIconUrl;
+      domBadge.appendChild(f);
+    }
+    const dt = document.createElement('span');
+    dt.textContent = item.domain;
+    domBadge.appendChild(dt);
+    thumb.appendChild(domBadge);
+  } else {
+    thumb.appendChild(buildFallbackEl());
   }
 
   if (item.groupTitle) {

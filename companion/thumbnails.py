@@ -45,6 +45,16 @@ _INSECURE_SSL.verify_mode = ssl.CERT_NONE
 
 _UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 _CHROMIUM_BIN_CACHE: str | None = None
+_GARBAGE_EXCERPT_RE = re.compile(
+    r"(javascript is (?:not available|disabled)|please enable javascript|you need to enable javascript|"
+    r"enable cookies|just a moment\.\.\.|checking your browser|attention required!\s*\|\s*cloudflare|"
+    r"access denied|403 forbidden|something went wrong\.\s*try reloading)",
+    re.I,
+)
+
+
+def _is_garbage_excerpt(text: str) -> bool:
+    return bool(text and _GARBAGE_EXCERPT_RE.search(text))
 
 
 def ensure_thumb_dirs() -> None:
@@ -169,22 +179,19 @@ def capture_headless_screenshot(url: str, dest: Path, timeout: float = 11.0) -> 
         return False
     if not url.startswith(("http://", "https://")):
         return False
-    # 2.5. Reddit post -> public JSON preview / selftext excerpt
-    ok_red, red_exc = _fetch_reddit_preview(url, dest)
-    if ok_red:
-        return fname, red_exc
 
     dom = extract_domain(url)
     if dom in ("127.0.0.1", "localhost"):
         return False
 
+    gpu_flags = ["--enable-gpu", "--use-angle=metal"] if platform.system().lower() == "darwin" else ["--disable-gpu"]
     with tempfile.TemporaryDirectory(prefix="gtos_shot_") as tmpdir:
         raw_png = Path(tmpdir) / "shot.png"
         profile_dir = Path(tmpdir) / "prof"
         cmd = [
             chrome_bin,
             "--headless=new",
-            "--disable-gpu",
+            *gpu_flags,
             "--no-sandbox",
             "--no-first-run",
             "--no-default-browser-check",
@@ -226,14 +233,119 @@ def _extract_youtube_id(url: str) -> str | None:
     return None
 
 
-def _extract_x_status_id(url: str) -> str | None:
+def _is_x_domain(url: str) -> bool:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host in ("x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com")
+
+
+def _extract_x_status_parts(url: str) -> tuple[str, str] | None:
     p = urllib.parse.urlsplit(url)
     host = (p.hostname or "").lower()
     if host in ("x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"):
-        m = re.search(r"/status/(\d+)", p.path)
+        m = re.search(r"/([^/]+)/status/(\d+)", p.path)
         if m:
-            return m.group(1)
+            return m.group(1), m.group(2)
+        m2 = re.search(r"/status/(\d+)", p.path)
+        if m2:
+            return "i", m2.group(1)
     return None
+
+
+def _rewrite_x_media_url(img_u: str) -> str:
+    if not img_u:
+        return ""
+    if "pbs.twimg.com/media/" in img_u:
+        if "name=orig" in img_u:
+            return img_u.replace("name=orig", "name=medium")
+        if "name=" not in img_u:
+            sep = "&" if "?" in img_u else "?"
+            return f"{img_u}{sep}name=medium"
+    return img_u
+
+
+def _fetch_x_preview(url: str, dest: Path) -> tuple[bool, str]:
+    """Fetches X/Twitter post media + clean text via FxTwitter (primary) and VxTwitter (fallback)."""
+    parts = _extract_x_status_parts(url)
+    if not parts:
+        return False, ""
+    user_part, x_id = parts
+    excerpt = ""
+    cand_imgs: list[str] = []
+
+    def _add_img(u: str) -> None:
+        cu = _rewrite_x_media_url((u or "").strip())
+        if cu and cu.startswith(("http://", "https://")) and cu not in cand_imgs:
+            cand_imgs.append(cu)
+
+    # Primary: FxTwitter API
+    try:
+        raw_json, _ = _get(f"https://api.fxtwitter.com/{user_part}/status/{x_id}", timeout=6.0, max_bytes=800_000)
+        data = json.loads(raw_json.decode("utf-8", errors="ignore"))
+        tw = data.get("tweet") or {}
+        if isinstance(tw, dict):
+            author = tw.get("author") or {}
+            screen = (author.get("screen_name") or user_part).strip()
+            name = (author.get("name") or "").strip()
+            text = (tw.get("text") or "").strip()
+            qt = tw.get("quote") or {}
+            qt_text = (qt.get("text") or "").strip() if isinstance(qt, dict) else ""
+            if text or qt_text:
+                prefix = f"@{screen} ({name}): " if name and screen != "i" else (f"@{screen}: " if screen != "i" else "")
+                excerpt = f"{prefix}{text}" + (f" [Quote: {qt_text}]" if qt_text else "")
+
+            media = tw.get("media") or {}
+            for ph in media.get("photos") or []:
+                if isinstance(ph, dict):
+                    _add_img(ph.get("url") or "")
+            for vd in media.get("videos") or []:
+                if isinstance(vd, dict):
+                    _add_img(vd.get("thumbnail_url") or "")
+            mosaic = ((media.get("mosaic") or {}).get("formats") or {}).get("jpeg") or ""
+            _add_img(mosaic)
+            if isinstance(qt, dict):
+                qmedia = qt.get("media") or {}
+                for ph in qmedia.get("photos") or []:
+                    if isinstance(ph, dict):
+                        _add_img(ph.get("url") or "")
+                for vd in qmedia.get("videos") or []:
+                    if isinstance(vd, dict):
+                        _add_img(vd.get("thumbnail_url") or "")
+            _add_img(author.get("banner_url") or "")
+            avatar = (author.get("avatar_url") or "").replace("_normal", "_400x400")
+            _add_img(avatar)
+    except Exception:
+        pass
+
+    # Fallback 1: VxTwitter API
+    if not cand_imgs or not excerpt:
+        try:
+            raw_json, _ = _get(f"https://api.vxtwitter.com/{user_part}/status/{x_id}", timeout=6.0, max_bytes=800_000)
+            vd = json.loads(raw_json.decode("utf-8", errors="ignore"))
+            if isinstance(vd, dict):
+                if not excerpt and vd.get("text"):
+                    scr = (vd.get("user_screen_name") or user_part).strip()
+                    uname = (vd.get("user_name") or "").strip()
+                    prefix = f"@{scr} ({uname}): " if uname and scr != "i" else ""
+                    excerpt = f"{prefix}{vd.get('text').strip()}"
+                for me in vd.get("media_extended") or []:
+                    if isinstance(me, dict):
+                        _add_img(me.get("thumbnail_url") or me.get("url") or "")
+                for mu in vd.get("mediaURLs") or []:
+                    if isinstance(mu, str):
+                        _add_img(mu)
+                _add_img(vd.get("combinedMediaUrl") or "")
+                _add_img((vd.get("user_profile_image_url") or "").replace("_normal", "_400x400"))
+        except Exception:
+            pass
+
+    for img_u in cand_imgs:
+        try:
+            iraw, _ = _get(img_u, timeout=6.0, max_bytes=5_000_000)
+            if _save_thumb_jpeg(iraw, dest):
+                return True, excerpt[:2000]
+        except Exception:
+            continue
+    return False, excerpt[:2000]
 
 
 def _fetch_reddit_preview(url: str, dest: Path) -> tuple[bool, str]:
@@ -315,6 +427,8 @@ def _parse_html_meta(raw_html: str, base_url: str) -> tuple[str | None, str]:
     cleaned = html.unescape(cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     excerpt = (f"{meta_desc} — {cleaned}" if meta_desc else cleaned)[:2500]
+    if _is_garbage_excerpt(excerpt):
+        excerpt = ""
     return img_url, excerpt
 
 
@@ -347,42 +461,12 @@ def fetch_thumb_and_excerpt(url: str, allow_headless: bool = True) -> tuple[str,
             except Exception:
                 continue
 
-    # 2. X / Twitter -> X Syndication API
-    x_id = _extract_x_status_id(url)
-    if x_id:
-        try:
-            syn_url = f"https://cdn.syndication.twimg.com/tweet-result?id={x_id}&lang=de&token=4c2mmul6mnh"
-            raw_json, _ = _get(syn_url, timeout=4.5)
-            td = json.loads(raw_json.decode("utf-8", errors="ignore"))
-            user_name = (td.get("user") or {}).get("name") or ""
-            screen = (td.get("user") or {}).get("screen_name") or ""
-            text = (td.get("text") or "").strip()
-            excerpt = f"@{screen} ({user_name}): {text}" if screen else text
-
-            cand_imgs = []
-            for ph in td.get("photos") or []:
-                if ph.get("url"):
-                    cand_imgs.append(ph["url"])
-            vid = td.get("video") or {}
-            if vid.get("poster"):
-                cand_imgs.append(vid["poster"])
-            for md in td.get("mediaDetails") or []:
-                if md.get("media_url_https"):
-                    cand_imgs.append(md["media_url_https"])
-            avatar = ((td.get("user") or {}).get("profile_image_url_https") or "").replace("_normal", "_400x400")
-            if avatar:
-                cand_imgs.append(avatar)
-
-            for img_u in cand_imgs:
-                try:
-                    iraw, _ = _get(img_u, timeout=4.5)
-                    if _save_thumb_jpeg(iraw, dest):
-                        return fname, excerpt[:2000]
-                except Exception:
-                    continue
-            return "", excerpt[:2000]
-        except Exception:
-            pass
+    # 2. X / Twitter -> FxTwitter (primary) + VxTwitter (fallback); never scrape JS-blocked X HTML
+    if _is_x_domain(url):
+        ok_x, x_exc = _fetch_x_preview(url, dest)
+        if ok_x:
+            return fname, x_exc
+        return "", x_exc
 
     # 2.5. Reddit post -> public JSON preview / selftext excerpt
     ok_red, red_exc = _fetch_reddit_preview(url, dest)
@@ -449,26 +533,7 @@ _INFLIGHT_IDS: set[int] = set()
 def _enrich_worker(item_id: int, url: str, existing_excerpt: str) -> None:
     try:
         fname, exc = fetch_thumb_and_excerpt(url, allow_headless=True)
-        new_exc = exc if len(exc or "") > len(existing_excerpt or "") else ""
-        if fname or new_exc:
-            conn = get_conn()
-            with conn:
-                if fname and new_exc:
-                    conn.execute(
-                        "UPDATE items SET thumb = CASE WHEN COALESCE(thumb, '') = '' THEN ? ELSE thumb END, excerpt = CASE WHEN length(?) > length(COALESCE(excerpt, '')) THEN ? ELSE excerpt END WHERE id = ?",
-                        (fname, new_exc, new_exc, int(item_id)),
-                    )
-                elif fname:
-                    conn.execute(
-                        "UPDATE items SET thumb = CASE WHEN COALESCE(thumb, '') = '' THEN ? ELSE thumb END WHERE id = ?",
-                        (fname, int(item_id)),
-                    )
-                elif new_exc:
-                    conn.execute(
-                        "UPDATE items SET excerpt = CASE WHEN length(?) > length(COALESCE(excerpt, '')) THEN ? ELSE excerpt END WHERE id = ?",
-                        (new_exc, new_exc, int(item_id)),
-                    )
-            conn.close()
+        _persist_single_enrichment(item_id, fname, exc, existing_excerpt)
     except Exception:
         pass
     finally:
@@ -510,28 +575,57 @@ def get_backfill_status() -> dict[str, Any]:
         return dict(_BACKFILL_STATE)
 
 
+def cleanup_garbage_excerpts() -> int:
+    """Clears JS-disabled / bot-wall boilerplate excerpts from existing vault rows."""
+    conn = get_conn()
+    with conn:
+        cur = conn.execute(
+            """
+            UPDATE items
+            SET excerpt = ''
+            WHERE excerpt LIKE '%JavaScript is not available%'
+               OR excerpt LIKE '%JavaScript is disabled%'
+               OR excerpt LIKE '%Please enable JavaScript%'
+               OR excerpt LIKE '%You need to enable JavaScript%'
+            """
+        )
+        cleaned = int(cur.rowcount or 0)
+    conn.close()
+    return cleaned
+
+
 def _persist_single_enrichment(item_id: int, fname: str, exc: str, old_exc: str) -> tuple[bool, bool]:
     added_thumb = bool(fname)
-    new_exc = exc if len(exc or "") > len(old_exc or "") else ""
-    added_exc = bool(new_exc)
-    if added_thumb or added_exc:
+    old_bad = _is_garbage_excerpt(old_exc or "")
+    exc_clean = "" if _is_garbage_excerpt(exc or "") else (exc or "").strip()
+    replace_exc = False
+    new_exc_val = ""
+    if exc_clean and (not (old_exc or "").strip() or old_bad or len(exc_clean) > len(old_exc or "")):
+        replace_exc = True
+        new_exc_val = exc_clean
+    elif old_bad:
+        replace_exc = True
+        new_exc_val = ""
+    added_exc = bool(replace_exc and new_exc_val)
+    if added_thumb or replace_exc:
         conn = get_conn()
         with conn:
-            if added_thumb and added_exc:
+            if added_thumb and replace_exc:
                 conn.execute(
                     "UPDATE items SET thumb = ?, excerpt = ? WHERE id = ?",
-                    (fname, new_exc, int(item_id)),
+                    (fname, new_exc_val, int(item_id)),
                 )
             elif added_thumb:
                 conn.execute("UPDATE items SET thumb = ? WHERE id = ?", (fname, int(item_id)))
-            elif added_exc:
-                conn.execute("UPDATE items SET excerpt = ? WHERE id = ?", (new_exc, int(item_id)))
+            elif replace_exc:
+                conn.execute("UPDATE items SET excerpt = ? WHERE id = ?", (new_exc_val, int(item_id)))
         conn.close()
     return added_thumb, added_exc
 
 
 def _run_backfill_sync(limit: int) -> dict[str, Any]:
     ensure_thumb_dirs()
+    cleanup_garbage_excerpts()
     conn = get_conn()
     rows = conn.execute(
         """
