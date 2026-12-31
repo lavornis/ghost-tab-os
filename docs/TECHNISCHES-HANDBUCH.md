@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Technisches Handbuch für Experten ⚙️
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v2.0.2` · **Stand:** 28.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v2.0.3` · **Stand:** 31.12.2026 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 Dieses Handbuch dokumentiert die vollständige Systemarchitektur, Speicher-Schemata, Browser- und OS-Schnittstellen, Sicherheitsgrenzen, MCP-Protokoll-Spezifikation sowie die automatisierte Multi-OS-Release- & Auto-Update-Pipeline.
@@ -127,7 +127,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `POST` | `/api/ai/models` | Listet verfügbare Modelle vom lokalen/externen LLM-Server |
 | `POST` | `/api/ai/organize` | Schlägt thematische Workspace-Cluster, Tags & Aufräum-Kandidaten vor |
 | `POST` | `/api/ai/test` | Testet Verbindung & Latenz zum konfigurierten KI-Modell |
-| `POST` | `/api/backfill-thumbs` | Lädt fehlende 16:9-Vorschaubilder inkrementell (optional asynchron) nach |
+| `POST` | `/api/backfill-thumbs` | Lädt fehlende 16:9-Vorschaubilder kontextuell & inkrementell (inkl. Bookmarks, optional asynchron) nach |
 | `POST` | `/api/backups/create` | Erstellt manuelles SQLite- oder JSON-Backup (`.db.gz` / `.json.gz`) |
 | `POST` | `/api/backups/delete` | Löscht ein bestimmtes Backup-Archiv |
 | `POST` | `/api/backups/restore` | Prüft & stellt Backup sicher wieder her (inkl. Pre-Restore-Snapshot) |
@@ -155,6 +155,7 @@ CORS ist strikt auf `chrome-extension://`, `moz-extension://`, `http://127.0.0.1
 | `POST` | `/api/thaw` | Taut einen Ghost-Tab oder Bookmark im Browser auf |
 | `POST` | `/api/thaw-batch` | Taut mehrere Items gebündelt wieder auf |
 | `POST` | `/api/thaw-constellation` | Stellt eine gesamte Tab-Konstellation im neuen Fenster wieder her |
+| `POST` | `/api/thumbs/enrich-visible` | Lädt fehlende Vorschaubilder für gerade sichtbare Karten (Ghost-Tabs & Bookmarks) live on-demand nach |
 <!-- AUTO:HTTP_API:END -->
 
 ### 4.3 CLI-Befehle (`tabos` / `ghost-tab-companion`)

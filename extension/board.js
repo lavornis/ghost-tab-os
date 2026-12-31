@@ -454,11 +454,26 @@ async function probeCompanion() {
   }
 }
 
-const GARBAGE_EXCERPT_RE = /(javascript is (?:not available|disabled)|please enable javascript|you need to enable javascript|enable cookies|attention required!\s*\|\s*cloudflare|checking your browser)/i;
+const GARBAGE_EXCERPT_RE = /(javascript is (?:not available|disabled)|please enable javascript|you need to enable javascript|enable cookies|attention required!\s*\|\s*cloudflare|checking your browser|prove your humanity|not for bots|complete the challenge below|verify you are human|blocked by network security)/i;
 
 function cleanCardExcerpt(txt) {
   const s = String(txt || '').trim();
   return GARBAGE_EXCERPT_RE.test(s) ? '' : s;
+}
+
+function formatFallbackSnippet(item) {
+  const clean = cleanCardExcerpt(item?.excerpt);
+  if (clean) return clean;
+  const u = String(item?.url || '');
+  const m = u.match(/reddit\.com\/r\/([^/]+)(?:\/comments\/[^/]+(?:\/([^/?#]+))?)?/i);
+  if (m) {
+    const sub = `r/${m[1]}`;
+    const rawTitle = String(item?.title || '').trim();
+    const slugTitle = m[2] ? decodeURIComponent(m[2]).replace(/_/g, ' ') : '';
+    const best = (rawTitle && rawTitle.toLowerCase() !== 'reddit') ? rawTitle : slugTitle;
+    return best ? `${sub} · ${best}` : sub;
+  }
+  return String(item?.title || u);
 }
 
 function getMergedGhosts() {
@@ -1007,6 +1022,9 @@ function buildCardElement(item) {
 
   const card = document.createElement('div');
   card.className = 'v-card' + (openedIds.has(item.id) ? ' is-opened' : '') + (selectMode ? ' select-mode' : '') + (isSel ? ' is-selected' : '');
+  if (!shot && item._companion && item.numericId) {
+    card.dataset.cmpThumbId = String(item.numericId);
+  }
   card.draggable = !selectMode;
   card.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', item.id));
 
@@ -1035,7 +1053,7 @@ function buildCardElement(item) {
     fbh.appendChild(ds);
     const fbt = document.createElement('div');
     fbt.className = 'v-fb-text';
-    fbt.textContent = (cleanCardExcerpt(item.excerpt) || item.title || item.url).slice(0, 170);
+    fbt.textContent = formatFallbackSnippet(item).slice(0, 170);
     fb.append(fbh, fbt);
     return fb;
   };
@@ -4065,16 +4083,95 @@ document.getElementById('btnObsidianSync')?.addEventListener('click', async () =
   }
 });
 
+const _extThumbReqIds = new Set();
+let _extThumbPending = new Set();
+let _extThumbTimer = null;
+let _extThumbObserver = null;
+
+async function flushExtThumbQueue() {
+  _extThumbTimer = null;
+  if (!companionStatus || !_extThumbPending.size) return;
+  const batch = Array.from(_extThumbPending).slice(0, 12);
+  batch.forEach((id) => _extThumbPending.delete(id));
+  if (_extThumbPending.size) _extThumbTimer = setTimeout(flushExtThumbQueue, 260);
+  try {
+    const base = settings.companionUrl.replace(/\/$/, '');
+    const r = await fetch(`${base}/api/thumbs/enrich-visible`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: batch, allow_headless: false })
+    });
+    const d = await r.json();
+    if (!d?.ok || !d.items) return;
+    for (const [idStr, info] of Object.entries(d.items)) {
+      if (!info?.thumb_url) continue;
+      const fullUrl = `${base}${info.thumb_url}`;
+      const cg = companionGhosts.find((c) => String(c.numericId) === idStr);
+      if (cg) {
+        cg.screenshot = fullUrl;
+        if (info.excerpt) cg.excerpt = cleanCardExcerpt(info.excerpt) || cg.excerpt;
+      }
+      document.querySelectorAll(`.v-card[data-cmp-thumb-id="${idStr}"]`).forEach((card) => {
+        delete card.dataset.cmpThumbId;
+        const vThumb = card.querySelector('.v-thumb');
+        if (!vThumb) return;
+        const fb = vThumb.querySelector('.v-fallback');
+        if (fb) {
+          const img = document.createElement('img');
+          img.className = 'shot';
+          img.loading = 'lazy';
+          img.src = fullUrl;
+          img.addEventListener('error', () => img.remove(), { once: true });
+          fb.replaceWith(img);
+        }
+      });
+    }
+  } catch {}
+}
+
+function observeExtMissingThumbs() {
+  if (!companionStatus || typeof IntersectionObserver === 'undefined') return;
+  if (!_extThumbObserver) {
+    _extThumbObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const el = entry.target;
+        _extThumbObserver.unobserve(el);
+        const id = Number(el.dataset.cmpThumbId || 0);
+        if (!id || _extThumbReqIds.has(id)) continue;
+        _extThumbReqIds.add(id);
+        _extThumbPending.add(id);
+      }
+      if (_extThumbPending.size && !_extThumbTimer) {
+        _extThumbTimer = setTimeout(flushExtThumbQueue, 180);
+      }
+    }, { rootMargin: '180px 0px' });
+  }
+  document.querySelectorAll('#content .v-card[data-cmp-thumb-id]').forEach((el) => {
+    const id = Number(el.dataset.cmpThumbId || 0);
+    if (id && !_extThumbReqIds.has(id)) _extThumbObserver.observe(el);
+  });
+}
+
+const _extContentEl = document.getElementById('content');
+if (_extContentEl && typeof MutationObserver !== 'undefined') {
+  new MutationObserver(() => observeExtMissingThumbs()).observe(_extContentEl, { childList: true, subtree: true });
+}
+
 document.getElementById('btnBackfillThumbs')?.addEventListener('click', async () => {
   if (!companionStatus) return;
   const lang = getLang(settings?.lang);
   toast(t('toastBackfillStart', {}, lang));
   try {
     const base = settings.companionUrl.replace(/\/$/, '');
+    const visIds = Array.from(document.querySelectorAll('#content .v-card[data-cmp-thumb-id]'))
+      .map((el) => Number(el.dataset.cmpThumbId || 0))
+      .filter(Boolean)
+      .slice(0, 120);
     const r = await fetch(`${base}/api/backfill-thumbs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ limit: 120 })
+      body: JSON.stringify({ limit: 120, ids: visIds, kind: 'all' })
     });
     const d = await r.json();
     toast(t('toastBackfillDone', { n: d.thumbs_added || 0, checked: d.checked || 0 }, lang));

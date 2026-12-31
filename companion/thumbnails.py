@@ -48,7 +48,9 @@ _CHROMIUM_BIN_CACHE: str | None = None
 _GARBAGE_EXCERPT_RE = re.compile(
     r"(javascript is (?:not available|disabled)|please enable javascript|you need to enable javascript|"
     r"enable cookies|just a moment\.\.\.|checking your browser|attention required!\s*\|\s*cloudflare|"
-    r"access denied|403 forbidden|something went wrong\.\s*try reloading)",
+    r"access denied|403 forbidden|something went wrong\.\s*try reloading|"
+    r"prove your humanity|not for bots|complete the challenge below|verify you are human|"
+    r"ich bin kein roboter|blocked by network security|whoa there,\s*pardner)",
     re.I,
 )
 
@@ -132,7 +134,14 @@ def _get(url: str, timeout: float = 5.0, max_bytes: int = 1_500_000, insecure: b
         return resp.read(max_bytes), ctype
 
 
-def _save_thumb_jpeg(raw: bytes, dest: Path, top_biased: bool = False, min_kb: float = 1.5) -> bool:
+def _save_thumb_jpeg(
+    raw: bytes,
+    dest: Path,
+    top_biased: bool = False,
+    min_kb: float = 1.5,
+    min_w: int = 60,
+    min_h: int = 40,
+) -> bool:
     if not raw or len(raw) < 400:
         return False
     head = raw[:32].lstrip().lower()
@@ -141,7 +150,7 @@ def _save_thumb_jpeg(raw: bytes, dest: Path, top_biased: bool = False, min_kb: f
     try:
         im = Image.open(io.BytesIO(raw))
         im.load()
-        if im.width < 60 or im.height < 40:
+        if im.width < min_w or im.height < min_h:
             return False
         rgb = im.convert("RGB")
         centering = (0.5, 0.0) if top_biased else (0.5, 0.35)
@@ -468,40 +477,51 @@ def fetch_thumb_and_excerpt(url: str, allow_headless: bool = True) -> tuple[str,
             return fname, x_exc
         return "", x_exc
 
-    # 2.5. Reddit post -> public JSON preview / selftext excerpt
-    ok_red, red_exc = _fetch_reddit_preview(url, dest)
-    if ok_red:
-        return fname, red_exc
+    # 2.5. Reddit post -> public JSON preview / selftext excerpt (never fall through to CAPTCHA screenshot!)
+    _r_host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    if _r_host == "reddit.com" or _r_host.endswith(".reddit.com"):
+        ok_red, red_exc = _fetch_reddit_preview(url, dest)
+        if ok_red:
+            return fname, "" if _is_garbage_excerpt(red_exc) else red_exc
+        return "", "" if _is_garbage_excerpt(red_exc) else red_exc
 
     dom = extract_domain(url)
     if dom in ("127.0.0.1", "localhost"):
         return "", ""
 
-    # 3. Real rendered webpage screenshot via local Headless Chromium (shows actual page content!)
+    # 3. Fetch page HTML once -> try fast, crisp og:image / twitter:image FIRST (no cookie walls!)
     excerpt = ""
     og_img_url = None
+    bot_gated = False
     try:
-        body, ctype = _get(url, timeout=4.5, max_bytes=220_000, insecure=True)
+        body, ctype = _get(url, timeout=5.0, max_bytes=260_000, insecure=True)
         if "image/" in ctype:
-            if _save_thumb_jpeg(body, dest):
+            if _save_thumb_jpeg(body, dest, min_w=120, min_h=80):
                 return fname, ""
             return "", ""
         if "html" in ctype or b"<html" in body[:600].lower():
-            og_img_url, excerpt = _parse_html_meta(body.decode("utf-8", errors="ignore"), url)
+            raw_html = body.decode("utf-8", errors="ignore")
+            if _is_garbage_excerpt(raw_html):
+                bot_gated = True
+            else:
+                og_img_url, excerpt = _parse_html_meta(raw_html, url)
     except Exception:
         pass
 
-    if allow_headless and capture_headless_screenshot(url, dest, timeout=11.0):
-        return fname, excerpt
+    if bot_gated:
+        return "", ""
 
-    # 4. Fallback to og:image / twitter:image (e.g. if a site blocks headless browsers)
     if og_img_url:
         try:
-            iraw, _ = _get(og_img_url, timeout=4.5, insecure=True)
-            if _save_thumb_jpeg(iraw, dest):
+            iraw, _ = _get(og_img_url, timeout=5.0, max_bytes=5_000_000, insecure=True)
+            if _save_thumb_jpeg(iraw, dest, min_w=120, min_h=80):
                 return fname, excerpt
         except Exception:
             pass
+
+    # 4. Fallback to real rendered webpage screenshot via local Headless Chromium
+    if allow_headless and capture_headless_screenshot(url, dest, timeout=10.0):
+        return fname, excerpt
 
     return "", excerpt
 
@@ -576,9 +596,34 @@ def get_backfill_status() -> dict[str, Any]:
 
 
 def cleanup_garbage_excerpts() -> int:
-    """Clears JS-disabled / bot-wall boilerplate excerpts from existing vault rows."""
+    """Clears JS-disabled & CAPTCHA/bot-wall excerpts and removes bogus CAPTCHA .jpg screenshots."""
+    ensure_thumb_dirs()
     conn = get_conn()
+    removed_thumbs = 0
     with conn:
+        bad_rows = conn.execute(
+            """
+            SELECT id, thumb
+            FROM items
+            WHERE (excerpt LIKE '%Prove your humanity%'
+               OR excerpt LIKE '%not for bots%'
+               OR excerpt LIKE '%Complete the challenge below%'
+               OR excerpt LIKE '%Verify you are human%'
+               OR excerpt LIKE '%blocked by network security%')
+            """
+        ).fetchall()
+        for r in bad_rows:
+            th = (r["thumb"] or "").strip()
+            if th.endswith(".jpg"):
+                try:
+                    (THUMBS_DIR / Path(th).name).unlink(missing_ok=True)
+                except OSError:
+                    pass
+                conn.execute("UPDATE items SET thumb = '', excerpt = '' WHERE id = ?", (int(r["id"]),))
+                removed_thumbs += 1
+            else:
+                conn.execute("UPDATE items SET excerpt = '' WHERE id = ?", (int(r["id"]),))
+
         cur = conn.execute(
             """
             UPDATE items
@@ -587,9 +632,14 @@ def cleanup_garbage_excerpts() -> int:
                OR excerpt LIKE '%JavaScript is disabled%'
                OR excerpt LIKE '%Please enable JavaScript%'
                OR excerpt LIKE '%You need to enable JavaScript%'
+               OR excerpt LIKE '%Prove your humanity%'
+               OR excerpt LIKE '%not for bots%'
+               OR excerpt LIKE '%Complete the challenge below%'
+               OR excerpt LIKE '%Verify you are human%'
+               OR excerpt LIKE '%blocked by network security%'
             """
         )
-        cleaned = int(cur.rowcount or 0)
+        cleaned = int(cur.rowcount or 0) + removed_thumbs
     conn.close()
     return cleaned
 
@@ -623,21 +673,171 @@ def _persist_single_enrichment(item_id: int, fname: str, exc: str, old_exc: str)
     return added_thumb, added_exc
 
 
-def _run_backfill_sync(limit: int) -> dict[str, Any]:
+_RECENT_MISS_TS: dict[int, float] = {}
+_MISS_TTL_SEC = 600.0
+
+
+def enrich_item_ids(item_ids: list[Any], allow_headless: bool = False) -> dict[str, Any]:
+    """On-demand thumbnail enrichment for currently visible cards (Ghost-Tabs OR Bookmarks)."""
     ensure_thumb_dirs()
-    cleanup_garbage_excerpts()
+    clean_ids: list[int] = []
+    seen: set[int] = set()
+    for raw in item_ids or []:
+        try:
+            iid = int(raw)
+        except Exception:
+            continue
+        if iid > 0 and iid not in seen:
+            seen.add(iid)
+            clean_ids.append(iid)
+        if len(clean_ids) >= 24:
+            break
+    if not clean_ids:
+        return {"ok": True, "items": {}, "checked": 0, "thumbs_added": 0}
+
+    placeholders = ",".join("?" for _ in clean_ids)
     conn = get_conn()
     rows = conn.execute(
-        """
-        SELECT id, url, excerpt, thumb
-        FROM items
-        WHERE status != 'trashed' AND kind = 'ghost_tab' AND (thumb IS NULL OR thumb = '')
-        ORDER BY frozen_at DESC
-        LIMIT ?
-        """,
-        (limit,),
+        f"SELECT id, url, excerpt, thumb FROM items WHERE status != 'trashed' AND id IN ({placeholders})",
+        clean_ids,
     ).fetchall()
     conn.close()
+
+    now = time.time()
+    results: dict[str, dict[str, Any]] = {}
+    to_fetch: list[Any] = []
+    with _ENRICH_LOCK:
+        for r in rows:
+            iid = int(r["id"])
+            if r["thumb"]:
+                results[str(iid)] = {
+                    "thumb": r["thumb"],
+                    "thumb_url": f"/thumbs/{urllib.parse.quote(r['thumb'])}",
+                    "excerpt": "" if _is_garbage_excerpt(r["excerpt"] or "") else (r["excerpt"] or ""),
+                }
+                continue
+            if iid in _INFLIGHT_IDS:
+                continue
+            last_miss = _RECENT_MISS_TS.get(iid, 0.0)
+            if last_miss and (now - last_miss) < _MISS_TTL_SEC:
+                continue
+            _INFLIGHT_IDS.add(iid)
+            to_fetch.append(r)
+
+    if not to_fetch:
+        return {"ok": True, "items": results, "checked": 0, "thumbs_added": 0}
+
+    added = 0
+
+    def work(row: Any) -> tuple[int, str, str, str]:
+        fname, exc = fetch_thumb_and_excerpt(row["url"], allow_headless=allow_headless)
+        return int(row["id"]), fname, exc, row["excerpt"] or ""
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(work, row) for row in to_fetch]
+            for fut in concurrent.futures.as_completed(futs):
+                try:
+                    iid, fname, exc, old_exc = fut.result()
+                    got_t, _ = _persist_single_enrichment(iid, fname, exc, old_exc)
+                    if got_t and fname:
+                        added += 1
+                        clean_exc = "" if _is_garbage_excerpt(exc or "") else (exc or "")
+                        results[str(iid)] = {
+                            "thumb": fname,
+                            "thumb_url": f"/thumbs/{urllib.parse.quote(fname)}",
+                            "excerpt": clean_exc if len(clean_exc) >= len(old_exc) or _is_garbage_excerpt(old_exc) else old_exc,
+                        }
+                        with _ENRICH_LOCK:
+                            _RECENT_MISS_TS.pop(iid, None)
+                    else:
+                        with _ENRICH_LOCK:
+                            _RECENT_MISS_TS[iid] = time.time()
+                except Exception:
+                    pass
+    finally:
+        with _ENRICH_LOCK:
+            for r in to_fetch:
+                _INFLIGHT_IDS.discard(int(r["id"]))
+
+    return {"ok": True, "items": results, "checked": len(to_fetch), "thumbs_added": added}
+
+
+def _select_backfill_rows(
+    limit: int,
+    kind: str = "ghost_tab",
+    folder: str = "",
+    domain: str = "",
+    item_ids: list[Any] | None = None,
+) -> list[Any]:
+    conn = get_conn()
+    picked: list[Any] = []
+    seen_ids: set[int] = set()
+
+    if item_ids:
+        clean_ids: list[int] = []
+        for raw in item_ids:
+            try:
+                iid = int(raw)
+                if iid > 0 and iid not in clean_ids:
+                    clean_ids.append(iid)
+            except Exception:
+                continue
+        if clean_ids:
+            chunk = clean_ids[:limit]
+            ph = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"SELECT id, url, excerpt, thumb FROM items WHERE status != 'trashed' AND (thumb IS NULL OR thumb = '') AND id IN ({ph})",
+                chunk,
+            ).fetchall()
+            by_id = {int(r["id"]): r for r in rows}
+            for iid in chunk:
+                if iid in by_id:
+                    picked.append(by_id[iid])
+                    seen_ids.add(iid)
+
+    rem = max(0, int(limit) - len(picked))
+    if rem > 0:
+        clauses = ["status != 'trashed'", "(thumb IS NULL OR thumb = '')"]
+        params: list[Any] = []
+        k_norm = (kind or "ghost_tab").strip().lower()
+        if k_norm in ("ghost_tab", "bookmark"):
+            clauses.append("kind = ?")
+            params.append(k_norm)
+        elif k_norm != "all":
+            clauses.append("kind = 'ghost_tab'")
+        f_clean = (folder or "").strip()
+        if f_clean:
+            clauses.append("(folder = ? OR folder LIKE ?)")
+            params.extend([f_clean, f"{f_clean}/%"])
+        d_clean = (domain or "").strip().lower()
+        if d_clean:
+            clauses.append("domain = ?")
+            params.append(d_clean)
+        sql = f"SELECT id, url, excerpt, thumb FROM items WHERE {' AND '.join(clauses)} ORDER BY pinned DESC, frozen_at DESC, created_at DESC LIMIT ?"
+        params.append(rem + len(seen_ids))
+        for r in conn.execute(sql, params).fetchall():
+            if int(r["id"]) in seen_ids:
+                continue
+            picked.append(r)
+            seen_ids.add(int(r["id"]))
+            if len(picked) >= limit:
+                break
+
+    conn.close()
+    return picked
+
+
+def _run_backfill_sync(
+    limit: int,
+    kind: str = "ghost_tab",
+    folder: str = "",
+    domain: str = "",
+    item_ids: list[Any] | None = None,
+) -> dict[str, Any]:
+    ensure_thumb_dirs()
+    cleanup_garbage_excerpts()
+    rows = _select_backfill_rows(limit, kind=kind, folder=folder, domain=domain, item_ids=item_ids)
 
     hb = find_chromium_binary() or "none"
     with _BACKFILL_LOCK:
@@ -690,17 +890,28 @@ def _run_backfill_sync(limit: int) -> dict[str, Any]:
     }
 
 
-def backfill_ghost_thumbnails(limit: int = 250, async_run: bool = False) -> dict[str, Any]:
-    """Fetches real screenshots + excerpts incrementally for Ghost-Tabs missing a thumbnail."""
+def backfill_ghost_thumbnails(
+    limit: int = 250,
+    async_run: bool = False,
+    kind: str = "ghost_tab",
+    folder: str = "",
+    domain: str = "",
+    item_ids: list[Any] | None = None,
+) -> dict[str, Any]:
+    """Fetches og:image / real screenshots + excerpts for Ghost-Tabs or Bookmarks (contextual first!)."""
     if async_run:
         with _BACKFILL_LOCK:
             if _BACKFILL_STATE["running"]:
                 return {"started": False, **dict(_BACKFILL_STATE)}
             _BACKFILL_STATE["running"] = True
-        t = threading.Thread(target=_run_backfill_sync, args=(limit,), daemon=True)
+        t = threading.Thread(
+            target=_run_backfill_sync,
+            args=(limit, kind, folder, domain, item_ids),
+            daemon=True,
+        )
         t.start()
         return {"started": True, **get_backfill_status()}
-    return _run_backfill_sync(limit)
+    return _run_backfill_sync(limit, kind=kind, folder=folder, domain=domain, item_ids=item_ids)
 
 
 if __name__ == "__main__":

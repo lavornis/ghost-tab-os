@@ -799,10 +799,24 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 self._send_json(res)
                 return
 
+            if path == "/api/thumbs/enrich-visible":
+                raw_ids = body.get("ids") if isinstance(body.get("ids"), list) else []
+                res = thumbnails.enrich_item_ids(
+                    raw_ids,
+                    allow_headless=bool(body.get("allow_headless", False)),
+                )
+                self._send_json(res)
+                return
+
             if path == "/api/backfill-thumbs":
+                raw_ids = body.get("ids") if isinstance(body.get("ids"), list) else None
                 res = thumbnails.backfill_ghost_thumbnails(
                     limit=int(body.get("limit", 250)),
                     async_run=bool(body.get("async", False)),
+                    kind=str(body.get("kind") or "ghost_tab"),
+                    folder=str(body.get("folder") or ""),
+                    domain=str(body.get("domain") or ""),
+                    item_ids=raw_ids,
                 )
                 self._send_json({"ok": True, **res})
                 return

@@ -1733,7 +1733,7 @@
         if (viewMode === 'list') {
           return `
             <div class="l-row ${idx===selectedIdx?'selected':''} ${isChecked?'is-checked':''} ${isOpened?'is-opened':''}"
-                 ${!isLive && it.id ? `draggable="true" ondragstart="onItemDragStart(event, ${it.id})"` : ''}
+                 ${!isLive && it.id ? `data-item-id="${it.id}" data-needs-thumb="${!tUrl ? '1' : '0'}" draggable="true" ondragstart="onItemDragStart(event, ${it.id})"` : ''}
                  onclick="${clickFn}">
               ${isLive
                 ? `<span></span>`
@@ -1772,7 +1772,7 @@
 
         return `
           <div class="v-card ${idx===selectedIdx?'selected':''} ${isChecked?'is-checked':''} ${isOpened?'is-opened':''}"
-               ${!isLive && it.id ? `draggable="true" ondragstart="onItemDragStart(event, ${it.id})"` : ''}
+               ${!isLive && it.id ? `data-item-id="${it.id}" data-needs-thumb="${!tUrl ? '1' : '0'}" draggable="true" ondragstart="onItemDragStart(event, ${it.id})"` : ''}
                onclick="${clickFn}">
             <div class="v-thumb">
               ${!isLive ? `<div class="card-check ${isChecked?'checked':''}" onclick="toggleCheck(${it.id}, ${idx}, event)" title="Auswählen (Shift+Klick für Bereich)">${isChecked ? '✓' : ''}</div>` : ''}
@@ -1783,7 +1783,7 @@
                        <img src="${favUrl(it.domain)}" onerror="this.style.display='none'" />
                        <span class="v-fb-dom">${esc(it.domain)}</span>
                      </div>
-                     <div class="v-fb-snippet">${esc((it.excerpt || it.title || it.url).slice(0, 180))}</div>
+                     <div class="v-fb-snippet">${esc((formatFallbackSnippet(it) || '').slice(0, 180))}</div>
                    </div>`
               }
               ${isLive ? `<span class="thumb-badge-live">● LIVE W${it.window_idx}</span>` : ''}
@@ -3232,6 +3232,112 @@
       toast(`⚡ ${res.reaped || 0} Tabs eingefroren${why} · noch ${res.live_tabs ?? '?'} aktiv`);
       refreshAll();
     }
+    function cleanCardExcerpt(s) {
+      const txt = String(s || '').trim();
+      return /(javascript is (?:not available|disabled)|please enable javascript|you need to enable javascript|prove your humanity|not for bots|complete the challenge below|verify you are human|blocked by network security)/i.test(txt) ? '' : txt;
+    }
+
+    function formatFallbackSnippet(it) {
+      const clean = cleanCardExcerpt(it?.excerpt);
+      if (clean) return clean;
+      const u = String(it?.url || '');
+      const m = u.match(/reddit\.com\/r\/([^/]+)(?:\/comments\/[^/]+(?:\/([^/?#]+))?)?/i);
+      if (m) {
+        const sub = `r/${m[1]}`;
+        const rawTitle = String(it?.title || '').trim();
+        const slugTitle = m[2] ? decodeURIComponent(m[2]).replace(/_/g, ' ') : '';
+        const best = (rawTitle && rawTitle.toLowerCase() !== 'reddit') ? rawTitle : slugTitle;
+        return best ? `${sub} · ${best}` : sub;
+      }
+      return String(it?.title || u);
+    }
+
+    const _thumbRequestedIds = new Set();
+    let _thumbPending = new Set();
+    let _thumbFlushTimer = null;
+    let _thumbObserver = null;
+
+    function applyHotThumb(idStr, info) {
+      if (!info?.thumb_url) return;
+      const numId = Number(idStr);
+      const item = (searchResults || []).find(it => Number(it.id) === numId);
+      if (item) {
+        item.thumb = info.thumb;
+        if (info.excerpt) item.excerpt = info.excerpt;
+      }
+      document.querySelectorAll(`[data-item-id="${idStr}"][data-needs-thumb="1"]`).forEach(card => {
+        card.setAttribute('data-needs-thumb', '0');
+        const vThumb = card.querySelector('.v-thumb');
+        if (vThumb) {
+          const oldFb = vThumb.querySelector('.v-fallback');
+          if (oldFb) {
+            const img = document.createElement('img');
+            img.className = 'shot';
+            img.loading = 'lazy';
+            img.src = info.thumb_url;
+            img.onerror = () => img.remove();
+            oldFb.replaceWith(img);
+          }
+          if (item?.domain && !vThumb.querySelector('.thumb-badge-domain')) {
+            const bd = document.createElement('span');
+            bd.className = 'thumb-badge-domain';
+            bd.innerHTML = `<img src="${favUrl(item.domain)}" onerror="this.style.display='none'" />${esc(item.domain)}`;
+            vThumb.appendChild(bd);
+          }
+          return;
+        }
+        const lThumb = card.querySelector('.l-thumb');
+        if (lThumb) {
+          lThumb.innerHTML = `<img class="shot" loading="lazy" src="${esc(info.thumb_url)}" />`;
+        }
+      });
+    }
+
+    async function flushThumbQueue() {
+      _thumbFlushTimer = null;
+      if (!_thumbPending.size) return;
+      const batch = Array.from(_thumbPending).slice(0, 12);
+      batch.forEach(id => _thumbPending.delete(id));
+      if (_thumbPending.size) _thumbFlushTimer = setTimeout(flushThumbQueue, 260);
+      try {
+        const res = await api('/api/thumbs/enrich-visible', { ids: batch, allow_headless: false });
+        if (res?.ok && res.items) {
+          for (const [idStr, info] of Object.entries(res.items)) {
+            applyHotThumb(idStr, info);
+          }
+        }
+      } catch {}
+    }
+
+    function observeMissingThumbs() {
+      if (!('IntersectionObserver' in window)) return;
+      if (!_thumbObserver) {
+        _thumbObserver = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const el = entry.target;
+            _thumbObserver.unobserve(el);
+            const id = Number(el.getAttribute('data-item-id') || 0);
+            if (!id || _thumbRequestedIds.has(id)) continue;
+            _thumbRequestedIds.add(id);
+            _thumbPending.add(id);
+          }
+          if (_thumbPending.size && !_thumbFlushTimer) {
+            _thumbFlushTimer = setTimeout(flushThumbQueue, 180);
+          }
+        }, { rootMargin: '180px 0px' });
+      }
+      document.querySelectorAll('#content [data-needs-thumb="1"][data-item-id]').forEach(el => {
+        const id = Number(el.getAttribute('data-item-id') || 0);
+        if (id && !_thumbRequestedIds.has(id)) _thumbObserver.observe(el);
+      });
+    }
+
+    const _contentNode = document.getElementById('content');
+    if (_contentNode && 'MutationObserver' in window) {
+      new MutationObserver(() => observeMissingThumbs()).observe(_contentNode, { childList: true, subtree: true });
+    }
+
     let backfillPollTimer = null;
     let backfillResetTimer = null;
     async function backfillThumbs() {
@@ -3244,9 +3350,22 @@
         btn.disabled = true;
         btn.textContent = lang === 'de' ? '⏳ Starte Vorschaubilder…' : '⏳ Starting thumbnails…';
       }
-      toast(lang === 'de' ? '🖼️ Lade fehlende Vorschaubilder im Hintergrund…' : '🖼️ Fetching missing thumbnails in background…');
+      toast(lang === 'de' ? '🖼️ Lade fehlende Vorschaubilder (aktuelle Ansicht zuerst)…' : '🖼️ Fetching missing thumbnails (current view first)…');
+      const visibleMissing = (searchResults || [])
+        .filter(it => !it._live && it.id && !it.thumb && !getThumbUrl(it))
+        .map(it => Number(it.id))
+        .filter(Boolean)
+        .slice(0, 120);
+      const ctxKind = currentTab === 'bookmarks' ? 'bookmark' : (currentTab === 'ghost' ? 'ghost_tab' : 'all');
       try {
-        await api('/api/backfill-thumbs', { limit: 250, async: true });
+        await api('/api/backfill-thumbs', {
+          limit: 250,
+          async: true,
+          ids: visibleMissing,
+          kind: ctxKind,
+          folder: activeFilter.folder || '',
+          domain: activeFilter.domain || ''
+        });
       } catch (err) {
         if (btn) {
           btn.classList.remove('is-busy');

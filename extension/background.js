@@ -116,7 +116,7 @@ async function extractPageMeta(tabId) {
       target: { tabId },
       func: () => {
         const isGarbage = (s) =>
-          /(javascript is (?:not available|disabled)|please enable javascript|you need to enable javascript|enable cookies|attention required!\s*\|\s*cloudflare|checking your browser)/i.test(s || '');
+          /(javascript is (?:not available|disabled)|please enable javascript|you need to enable javascript|enable cookies|attention required!\s*\|\s*cloudflare|checking your browser|prove your humanity|not for bots|complete the challenge below|verify you are human|blocked by network security)/i.test(s || '');
         const meta =
           document.querySelector('meta[name="description"]')?.content ||
           document.querySelector('meta[property="og:description"]')?.content ||
