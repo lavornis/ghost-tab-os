@@ -20,6 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION_FILE = ROOT / "VERSION"
+CHANGELOG_FILE = ROOT / "CHANGELOG.md"
 MANIFEST_FILE = ROOT / "extension" / "manifest.json"
 SERVER_FILE = ROOT / "companion" / "server.py"
 MCP_FILE = ROOT / "companion" / "mcp_server.py"
@@ -29,6 +30,51 @@ GITHUB_REPO = "lavornis/ghost-tab-os"
 
 def read_version() -> str:
     return VERSION_FILE.read_text(encoding="utf-8").strip()
+
+
+def extract_changelog_section(ver: str) -> tuple[str, str | None]:
+    norm = ver.strip().lstrip("v")
+    if not CHANGELOG_FILE.exists():
+        return "", None
+    lines = CHANGELOG_FILE.read_text(encoding="utf-8").splitlines()
+    start_re = re.compile(rf"^## v{re.escape(norm)}\b")
+    any_heading_re = re.compile(r"^## ")
+    prev_ver_re = re.compile(r"^## v(\d+\.\d+\.\d+)\b")
+
+    start_idx = None
+    for i, line in enumerate(lines):
+        if start_re.match(line):
+            start_idx = i
+            break
+    if start_idx is None:
+        return "", None
+
+    end_idx = len(lines)
+    prev_ver: str | None = None
+    for i in range(start_idx + 1, len(lines)):
+        if any_heading_re.match(lines[i]):
+            end_idx = i
+            m = prev_ver_re.match(lines[i])
+            if m:
+                prev_ver = m.group(1)
+            break
+
+    section = "\n".join(lines[start_idx:end_idx]).strip()
+    return section, prev_ver
+
+
+def render_release_notes(ver: str) -> str:
+    norm = ver.strip().lstrip("v")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", norm):
+        norm = read_version()
+    section, prev_ver = extract_changelog_section(norm)
+    if not section:
+        raise SystemExit(f"ERROR: No CHANGELOG.md section found for v{norm}")
+    notes = section
+    if prev_ver:
+        notes += f"\n\n**Full Changelog**: https://github.com/{GITHUB_REPO}/compare/v{prev_ver}...v{norm}"
+    notes += f"\n\n📋 Vollständige Historie: [CHANGELOG.md](https://github.com/{GITHUB_REPO}/blob/main/CHANGELOG.md)"
+    return notes
 
 
 def sync_manifest_version(ver: str) -> None:
@@ -214,12 +260,20 @@ def sync_all(check_only: bool = False) -> bool:
     if check_only and changed:
         print("ERROR: Docs are out of sync with code/VERSION. Run `python3 scripts/sync_docs.py`.")
         return False
+    if check_only and not extract_changelog_section(ver)[0]:
+        print(f"ERROR: CHANGELOG.md is missing an entry for v{ver}.")
+        return False
     if not changed:
         print(f"All docs & manifest are up to date (v{ver}).")
     return True
 
 
 if __name__ == "__main__":
+    if "--release-notes" in sys.argv:
+        idx = sys.argv.index("--release-notes")
+        req_ver = sys.argv[idx + 1] if idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("-") else read_version()
+        print(render_release_notes(req_ver))
+        sys.exit(0)
     check = "--check" in sys.argv
     ok = sync_all(check_only=check)
     sys.exit(0 if ok else 1)

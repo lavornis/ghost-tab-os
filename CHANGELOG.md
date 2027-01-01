@@ -1,5 +1,36 @@
 # Changelog
 
+## v2.0.4 (2027-01-01) — Harte Timeouts & Fenster-Isolation für „👻 Sofort auslagern“
+
+- **Bugfix — Sofort-Auslagern hängt bei vielen / minimierten / Fehler-Fenstern (`extension/background.js`):** `manualOffloadNow()` umschließt blockierende Chrome-API-Aufrufe mit `withTimeout()` (`isTabPlayingMedia` 800 ms, `extractPageMeta` 900 ms, `captureVisibleTab` 1200 ms), überspringt Live-Screenshots für minimierte/Hintergrund-Fenster (`skipLiveCapture`), prüft Medienschutz pro Fenster parallel, verarbeitet Tab-Metadaten in 6er-Blöcken, isoliert jedes Fenster per `try/catch` (sodass z. B. SSL-`Datenschutzfehler`-Tabs den Lauf nicht abbrechen) und verhindert Doppelstarts via `_offloadInFlight`.
+- **UX & Ziel-Fenster (`extension/popup.js`, `extension/board.js`, `extension/i18n.js`):** Explizite Übergabe der aktiven `windowId`, sofortiges Busy-Feedback (`⏳ Lagere aus…`) und Rückmeldung über geschützte Fenster (`skippedProtected`).
+
+## v2.0.3 (2026-12-31) — Sofort-Vorschaubilder (og:image-First), Viewport-Lazy-Loader & Bot-Gate-Schutz
+
+- **Schnellere & schärfere Vorschaubilder (`companion/thumbnails.py`):** `fetch_thumb_and_excerpt()` lädt nun zuerst echte `og:image`-/`twitter:image`-Artikelbilder (`min_w=120`, `min_h=80`) vor dem langsameren Headless-Chromium-Fallback.
+- **Automatisches Viewport-Nachladen (`companion/server.py`, `companion/ui.html`, `extension/board.js`):** Neuer Endpunkt `POST /api/thumbs/enrich-visible` (`enrich_item_ids`, 6 Worker, 10-Minuten-Miss-TTL) mit entprelltem `IntersectionObserver`/`MutationObserver` lädt sichtbare Karten ohne Vorschaubild automatisch nach. `POST /api/backfill-thumbs` unterstützt zudem Kontextfilter (`ids`, `kind`, `folder`, `domain`), sodass Bookmarks in geöffneten Ordnern priorisiert geladen werden.
+- **Bugfix — Bot-Gate-/CAPTCHA-Schutz (`companion/thumbnails.py`):** Erkennt Anti-Bot-/reCAPTCHA-Sperrseiten (u. a. Reddit *„Prove your humanity“* / Cloudflare), überspringt dafür Headless-Screenshots, verwirft Boilerplate-Textauszüge und zeigt stattdessen saubere Fallback-Karten (`r/<subreddit> · <Titel>`).
+
+## v2.0.2 (2026-12-28) — X/Twitter-Vorschauen, Headless-GPU-Screenshots & JS-Boilerplate-Filter
+
+- **Bugfix — X/Twitter-Vorschaubilder (`companion/thumbnails.py`):** Ersetzt die per `HTTP 403` blockierte X-Syndication-API durch FxTwitter (primär) + VxTwitter (Fallback) inkl. `?name=medium`-Auflösung.
+- **Bugfix — Headless-Screenshots (`companion/thumbnails.py`):** Entfernt den `NameError`-Bug in `capture_headless_screenshot()` und nutzt unter macOS `--headless=new --enable-gpu --use-angle=metal`.
+- **Bugfix — JS-Boilerplate-Filter & Fallback-Bilder (`companion/thumbnails.py`, `extension/background.js`, `extension/board.js`):** Filtert *„JavaScript is not available“*-Auszüge (`_is_garbage_excerpt` / `cleanCardExcerpt`), ergänzt Live-DOM-Hero-Image-Fallback beim Einfrieren und fängt defekte Bild-URLs im Visual Board sauber ab.
+
+## v2.0.1 (2026-12-26) — Manuelles „👻 Sofort auslagern“ mit 3 Modi & scrollfreies Popup
+
+- **3 voreinstellbare Auslagerungs-Modi (`extension/background.js`, `db.js`, `popup.html/js`, `board.html/js`, `styles.css`, `i18n.js`):** Direkt in Popup, Visual-Board-Topbar/-Sidebar, Einstellungen (`#sOffloadMode`) und per Shortcut `⌥⇧X` nutzbar und live synchronisiert:
+  - `Akt. Tab` (`keep_active_tab`): alle anderen Fenster und Tabs auslagern — nur der aktive Tab bleibt offen.
+  - `Akt. Fenster` (`keep_current_window`): alle anderen Fenster auslagern — das aktuelle Fenster bleibt komplett.
+  - `Aktive vereinen` (`keep_window_active_tabs_merge`): Hintergrund-Tabs aller anderen Fenster auslagern und deren jeweils aktive Tabs ins aktuelle Fenster zusammenführen.
+- **Scrollfreies Popup (`extension/popup.html`, `styles.css`):** Vault-Ordner-Chips kompakt einzeilig scrollbar angeordnet, sodass alle Aktionen ohne vertikales Scrollen sichtbar bleiben.
+
+## v2.0.0 (2026-12-25) — Local-First KI-Assistent, täglicher Obsidian-Auto-Sync & kompaktes Visual Board
+
+- **Local-First KI-Assistent & Struktur-Sortierer (`companion/ai_engine.py`, `companion/server.py`, `companion/mcp_server.py`, `extension/board.html/js`, `styles.css`, `i18n.js`):** Neue Ansicht `✨ KI-Assistent`, Einstellungs-Karte, 6 API-Endpunkte (`/api/ai/*`) und MCP-Tool `ghost_tab_ai_status`. Analysiert Tabs & Vault auf Zuruf (anklickbare, weiterverwendbare Treffer-Auswahl) und schlägt thematische Workspaces, Tags & Aufräum-Kandidaten vor — 100 % lokal mit **oMLX**, **Ollama** oder **LM Studio** (sowie optional OpenAI-kompatibel, Gemini, Claude).
+- **Automatischer täglicher Obsidian-Hintergrund-Sync (`companion/obsidian_sync.py`, `companion/server.py`, `companion/vault.py`):** Zeitgesteuerter Digest-Export direkt über den Companion (ohne offene `Obsidian.app`), inkl. `private: true` / `publish: false` und URL-Token-Redaction.
+- **Kompaktes Visual Board (`extension/board.html/js`, `styles.css`):** Aktionen & 2-Stufen-RAM-Steuerung (`Auto-Schlaf` / `Auto-Auslagern` mit `−`/`+` 5-Minuten-Tasten) nach oben gezogen, Workspaces einklappbar (inkl. Auto-Expand bei Drag-&-Drop) und kompakte Themen-Chips.
+
 ## v1.9.6 (2026-12-25) — Popup 2-Stage RAM Controls, Clear Auto-Sleep/Auto-Offload Naming & Compact Layout
 
 - **2-Stufen-RAM-Automatik direkt im Popup (`extension/popup.html`, `popup.js`):** Beide Stufen lassen sich ab sofort direkt im Schnellmenü umschalten (**`AN`/`AUS`**) und zeitlich anpassen (**`−` / Min / `+`** mit smartem 1-/5-Minuten-Schritt und Direkteingabe) — live synchronisiert mit dem Visual Board via `chrome.storage.onChanged`.
