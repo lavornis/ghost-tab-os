@@ -4040,17 +4040,38 @@ async function triggerManualOffload() {
   const shortLbl = offloadModeShortLabel(mode, lang);
   const desc = offloadModeDesc(mode, lang);
   if (!confirm(t('confirmOffloadNow', { mode: shortLbl, desc }, lang))) return;
-  const r = await chrome.runtime.sendMessage({ type: 'MANUAL_OFFLOAD_NOW', mode });
-  if (r?.saved || r?.movedActiveTabs || r?.windowsClosed) {
-    if (mode === 'keep_window_active_tabs_merge') {
-      toast(t('toastOffloadMerged', { s: r.saved || 0, m: r.movedActiveTabs || 0 }, lang));
-    } else {
-      toast(t('toastOffloadDone', { s: r.saved || 0, w: r.windowsClosed || 0 }, lang));
+  const sbBtn = document.getElementById('btnSbOffloadNow');
+  const topBtn = document.getElementById('btnFreezeInactive');
+  if (sbBtn) sbBtn.disabled = true;
+  if (topBtn) topBtn.disabled = true;
+  toast(t('offloadRunning', {}, lang));
+  try {
+    const curTab = await chrome.tabs.getCurrent().catch(() => null);
+    const curWin = curTab?.windowId ? { id: curTab.windowId } : await chrome.windows.getCurrent().catch(() => null);
+    const r = await chrome.runtime.sendMessage({
+      type: 'MANUAL_OFFLOAD_NOW',
+      mode,
+      windowId: curWin?.id || 0
+    });
+    if (r?.busy) {
+      toast(t('offloadBusy', {}, lang));
+      return;
     }
-  } else {
-    toast(t('toastOffloadNone', { mode: shortLbl }, lang));
+    const protSuffix = r?.skippedProtected > 0 ? t('offloadProtectedSuffix', { p: r.skippedProtected }, lang) : '';
+    if (r?.saved || r?.movedActiveTabs || r?.windowsClosed) {
+      if (mode === 'keep_window_active_tabs_merge') {
+        toast(t('toastOffloadMerged', { s: r.saved || 0, m: r.movedActiveTabs || 0 }, lang) + protSuffix);
+      } else {
+        toast(t('toastOffloadDone', { s: r.saved || 0, w: r.windowsClosed || 0 }, lang) + protSuffix);
+      }
+    } else {
+      toast(t('toastOffloadNone', { mode: shortLbl }, lang) + protSuffix);
+    }
+    refreshAll();
+  } finally {
+    if (sbBtn) sbBtn.disabled = false;
+    if (topBtn) topBtn.disabled = false;
   }
-  refreshAll();
 }
 
 document.getElementById('btnFreezeInactive')?.addEventListener('click', () => triggerManualOffload());

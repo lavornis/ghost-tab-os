@@ -222,18 +222,35 @@ document.querySelectorAll('.mode-opt[data-offload-mode]').forEach((btn) => {
 });
 
 document.getElementById('btnOffloadNow')?.addEventListener('click', async () => {
+  const btn = document.getElementById('btnOffloadNow');
   const mode = curSettings?.manualOffloadMode || 'keep_current_window';
-  const r = await chrome.runtime.sendMessage({ type: 'MANUAL_OFFLOAD_NOW', mode });
-  if (r?.saved || r?.movedActiveTabs || r?.windowsClosed) {
-    if (mode === 'keep_window_active_tabs_merge') {
-      showMsg(t('toastOffloadMerged', { s: r.saved || 0, m: r.movedActiveTabs || 0 }, curLang));
-    } else {
-      showMsg(t('toastOffloadDone', { s: r.saved || 0, w: r.windowsClosed || 0 }, curLang));
+  if (btn) btn.disabled = true;
+  showMsg(t('offloadRunning', {}, curLang));
+  try {
+    const curWin = await chrome.windows.getCurrent().catch(() => null);
+    const r = await chrome.runtime.sendMessage({
+      type: 'MANUAL_OFFLOAD_NOW',
+      mode,
+      windowId: curWin?.id || 0
+    });
+    if (r?.busy) {
+      showMsg(t('offloadBusy', {}, curLang));
+      return;
     }
-  } else {
-    showMsg(t('toastOffloadNone', { mode: offloadModeShortLabel(mode) }, curLang));
+    const protSuffix = r?.skippedProtected > 0 ? t('offloadProtectedSuffix', { p: r.skippedProtected }, curLang) : '';
+    if (r?.saved || r?.movedActiveTabs || r?.windowsClosed) {
+      if (mode === 'keep_window_active_tabs_merge') {
+        showMsg(t('toastOffloadMerged', { s: r.saved || 0, m: r.movedActiveTabs || 0 }, curLang) + protSuffix);
+      } else {
+        showMsg(t('toastOffloadDone', { s: r.saved || 0, w: r.windowsClosed || 0 }, curLang) + protSuffix);
+      }
+    } else {
+      showMsg(t('toastOffloadNone', { mode: offloadModeShortLabel(mode) }, curLang) + protSuffix);
+    }
+    refreshStats();
+  } finally {
+    if (btn) btn.disabled = false;
   }
-  refreshStats();
 });
 
 document.getElementById('btnFreezeCur').addEventListener('click', async () => {

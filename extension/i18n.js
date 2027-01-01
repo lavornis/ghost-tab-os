@@ -362,6 +362,9 @@ export const DICT = {
     toastOffloadMerged: '👻 {s} Tabs ausgelagert · {m} aktive Tabs vereint',
     toastOffloadNone: '✅ Keine auslagerbaren Tabs für „{mode}“',
     confirmOffloadNow: 'Jetzt auslagern ({mode})?\n{desc}',
+    offloadRunning: '⏳ Lagere aus…',
+    offloadProtectedSuffix: ' ({p} geschützt)',
+    offloadBusy: '⏳ Auslagern läuft bereits…',
     popupBtnSnapshot: '📸 Snapshot'
   },
   en: {
@@ -721,6 +724,9 @@ export const DICT = {
     toastOffloadMerged: '👻 Offloaded {s} tabs · merged {m} active tab(s)',
     toastOffloadNone: '✅ No tabs to offload for “{mode}”',
     confirmOffloadNow: 'Offload now ({mode})?\n{desc}',
+    offloadRunning: '⏳ Offloading…',
+    offloadProtectedSuffix: ' ({p} protected)',
+    offloadBusy: '⏳ Offload already running…',
     popupBtnSnapshot: '📸 Snapshot'
   }
 };
