@@ -6,17 +6,10 @@ Supports macOS (LaunchAgent), Windows (Registry Run + HKCU NativeMessagingHosts)
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
-import platform
-import shutil
 import stat
-import subprocess
 import sys
-import tempfile
-import urllib.request
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +40,7 @@ def _parse_semver(v: str) -> tuple[int, ...]:
 
 def check_github_update(repo: str = DEFAULT_GITHUB_REPO, timeout: float = 4.0) -> dict[str, Any]:
     """Queries GitHub Releases API for the latest Ghost-Tab OS release."""
+    import urllib.request
     cur = current_version()
     url = f"https://api.github.com/repos/{repo}/releases/latest"
     req = urllib.request.Request(
@@ -87,6 +81,7 @@ def check_github_update(repo: str = DEFAULT_GITHUB_REPO, timeout: float = 4.0) -
 
 
 def _platform_asset_keyword() -> str:
+    import platform
     sys_name = platform.system().lower()
     mach = platform.machine().lower()
     if sys_name == "darwin":
@@ -102,6 +97,7 @@ def extension_disk_info(ext_dir: Path = EXT_DIR) -> dict[str, Any]:
     living in ~/.tab-os/extension/ so the browser extension can detect disk updates
     and trigger chrome.runtime.reload() automatically.
     """
+    import hashlib
     man_path = ext_dir / "manifest.json"
     if not man_path.exists():
         return {"installed": False, "dir": str(ext_dir), "version": "", "fingerprint": ""}
@@ -128,6 +124,7 @@ def extension_disk_info(ext_dir: Path = EXT_DIR) -> dict[str, Any]:
 
 def _sync_dir_in_place(src_dir: Path, dst_dir: Path) -> int:
     """Copies files from src_dir into dst_dir in-place without deleting dst_dir itself."""
+    import shutil
     dst_dir.mkdir(parents=True, exist_ok=True)
     copied = 0
     src_rels: set[Path] = set()
@@ -162,6 +159,11 @@ def update_extension_from_github(
     verifies SHA256 against SHA256SUMS.txt, prevents Zip-Slip traversal, and
     updates ~/.tab-os/extension/ in-place so Comet/Chrome can auto-reload it.
     """
+    import hashlib
+    import shutil
+    import tempfile
+    import urllib.request
+    import zipfile
     info = release_info or check_github_update(repo=repo, timeout=8.0)
     disk = extension_disk_info(EXT_DIR)
     latest = str(info.get("latest") or "").lstrip("v")
@@ -245,6 +247,9 @@ def self_update_from_github(repo: str = DEFAULT_GITHUB_REPO) -> dict[str, Any]:
     - If running as a standalone frozen binary: downloads latest OS binary from GitHub Releases,
       verifies SHA256 against SHA256SUMS.txt, and replaces the binary atomically.
     """
+    import hashlib
+    import subprocess
+    import urllib.request
     info = check_github_update(repo=repo, timeout=8.0)
 
     # Case 1: Frozen standalone binary (PyInstaller)
@@ -308,6 +313,7 @@ def register_native_messaging(extension_ids: list[str] | None = None) -> list[st
     Registers Chrome Native Messaging manifest for Chrome, Comet, Brave, Edge, and Chromium
     on macOS, Windows, and Linux.
     """
+    import platform
     sys_name = platform.system().lower()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -414,6 +420,8 @@ def register_native_messaging(extension_ids: list[str] | None = None) -> list[st
 
 def install_autostart() -> dict[str, Any]:
     """Installs background autostart service cleanly on macOS, Windows, or Linux."""
+    import platform
+    import subprocess
     sys_name = platform.system().lower()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 

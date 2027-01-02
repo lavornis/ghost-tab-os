@@ -1,10 +1,10 @@
+import { mountWindows } from './windowed.js';
 import {
   applyI18nDOM,
   fmtTimeLocalized,
   getLang,
   setLang,
-  t,
-  timeBucketLocalized
+  t
 } from './i18n.js';
 import {
   deleteCrashSnapshot,
@@ -41,6 +41,7 @@ let currentTab = params.get('tab') || 'ghost';
 let filter = { tag: '', workspaceId: '' };
 let ghosts = [];
 let allLocalGhosts = [];
+const workspaceSizes = new Map();
 let workspaces = [];
 let snapshots = [];
 let liveTabs = [];
@@ -530,10 +531,6 @@ function fmtTime(ms) {
   return fmtTimeLocalized(ms, settings?.lang);
 }
 
-function timeBucket(ms) {
-  return timeBucketLocalized(ms, settings?.lang);
-}
-
 function ytThumb(url) {
   try {
     const u = new URL(url);
@@ -571,6 +568,10 @@ async function refreshAll() {
     getAllLiveThumbsMap()
   ]);
   allLocalGhosts = rawLocal;
+  workspaceSizes.clear();
+  for (const { workspaceId } of rawLocal) {
+    if (workspaceId) workspaceSizes.set(workspaceId, (workspaceSizes.get(workspaceId) || 0) + 1);
+  }
   // Active Side Panel / Ghost-Tabs view hides already-thawed tabs so nothing appears twice!
   ghosts = rawLocal.filter((g) => g.status !== 'thawed');
   if (settings.lang) setLang(settings.lang);
@@ -686,8 +687,12 @@ function renderSidebar() {
   // Workspaces drop targets (collapsible + scrollable)
   const wsBox = document.getElementById('sbWorkspaces');
   wsBox.innerHTML = '';
+  const activeSizes = new Map();
+  for (const { workspaceId } of ghosts) {
+    if (workspaceId) activeSizes.set(workspaceId, (activeSizes.get(workspaceId) || 0) + 1);
+  }
   for (const ws of workspaces.slice(0, 24)) {
-    const cnt = ghosts.filter((g) => g.workspaceId === ws.id).length;
+    const cnt = activeSizes.get(ws.id) || 0;
     const el = document.createElement('div');
     el.className = 'sb-item' + (filter.workspaceId === ws.id ? ' active' : '');
     el.innerHTML = `<div class="sb-left"><span>📁</span><span></span></div><span class="sb-cnt">${cnt}</span>`;
@@ -895,7 +900,8 @@ function renderBatchBar(container, visibleList, lang) {
     if (it) picked.push(it);
     else selectedIds.delete(id);
   }
-  const { totalTabs, windowCount } = buildWindowSpecsFromItems(picked);
+  const totalTabs = picked.length;
+  const windowCount = new Set(picked.map(constellationKeyFor)).size;
 
   const bar = document.createElement('div');
   bar.className = 'batch-bar';
@@ -969,6 +975,39 @@ function renderBatchBar(container, visibleList, lang) {
   container.appendChild(bar);
 }
 
+const cardItems = new WeakMap();
+const board = document.getElementById('content');
+const stage = board.closest('.stage');
+
+board.addEventListener('dragstart', (event) => {
+  const item = cardItems.get(event.target.closest('[data-item-id]'));
+  if (!item) return;
+  if (selectMode) event.preventDefault();
+  else event.dataTransfer.setData('text/plain', item.id);
+});
+
+board.addEventListener('click', async (event) => {
+  const item = cardItems.get(event.target.closest('[data-item-id]'));
+  if (!item) return;
+  switch (event.target.closest('button')?.dataset.action) {
+    case 'bg': return thawItemObj(item, true);
+    case 'fg': return thawItemObj(item, false);
+    case 'group': return selectMode ? toggleConstellationSelection(item) : openExtConstellation(item);
+    case 'note': {
+      const val = prompt(t('notePrompt', {}, getLang(settings.lang)), item.notes || '');
+      if (val === null) return;
+      await updateGhostTab(item.id, { notes: val.trim() });
+      break;
+    }
+    case 'pin': await updateGhostTab(item.id, { pinned: !item.pinned }); break;
+    case 'delete': await deleteGhostTab(item.id); break;
+    default:
+      if (event.target.closest('.v-acts')) return;
+      return selectMode ? toggleItemSelection(item, event.shiftKey) : thawItemObj(item, bgOpenMode);
+  }
+  refreshAll();
+});
+
 function buildCardElement(item) {
   const shot = item.screenshot || ytThumb(item.url);
   const [c1, c2] = pastelFor(item.domain);
@@ -978,7 +1017,6 @@ function buildCardElement(item) {
     const row = document.createElement('div');
     row.className = 'l-row' + (openedIds.has(item.id) ? ' is-opened' : '') + (selectMode ? ' select-mode' : '') + (isSel ? ' is-selected' : '');
     row.draggable = !selectMode;
-    row.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', item.id));
 
     if (selectMode) {
       const chk = document.createElement('span');
@@ -1013,10 +1051,6 @@ function buildCardElement(item) {
 
     const acts = buildCardActions(item);
     row.append(thumb, main, acts);
-    row.addEventListener('click', (e) => {
-      if (selectMode) toggleItemSelection(item, e.shiftKey);
-      else thawItemObj(item, bgOpenMode);
-    });
     return row;
   }
 
@@ -1026,7 +1060,6 @@ function buildCardElement(item) {
     card.dataset.cmpThumbId = String(item.numericId);
   }
   card.draggable = !selectMode;
-  card.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', item.id));
 
   const thumb = document.createElement('div');
   thumb.className = 'v-thumb';
@@ -1112,6 +1145,7 @@ function buildCardElement(item) {
     const nt = document.createElement('div');
     nt.className = 'v-note';
     nt.textContent = '📝 ' + item.notes;
+    nt.title = item.notes;
     body.appendChild(nt);
   }
 
@@ -1124,10 +1158,6 @@ function buildCardElement(item) {
   body.appendChild(foot);
 
   card.append(thumb, body);
-  card.addEventListener('click', (e) => {
-    if (selectMode) toggleItemSelection(item, e.shiftKey);
-    else thawItemObj(item, bgOpenMode);
-  });
   return card;
 }
 
@@ -1135,23 +1165,22 @@ function buildCardActions(item) {
   const lang = getLang(settings?.lang);
   const acts = document.createElement('div');
   acts.className = 'v-acts';
-  acts.addEventListener('click', (e) => e.stopPropagation());
 
   const bBg = document.createElement('button');
   bBg.className = 'sm primary';
   bBg.textContent = t('btnAddTab', {}, lang);
   bBg.title = t('btnAddTabTitle', {}, lang);
-  bBg.addEventListener('click', () => thawItemObj(item, true));
+  bBg.dataset.action = 'bg';
 
   const bFg = document.createElement('button');
   bFg.className = 'sm';
   bFg.textContent = '↗';
   bFg.title = t('btnJumpTitle', {}, lang);
-  bFg.addEventListener('click', () => thawItemObj(item, false));
+  bFg.dataset.action = 'fg';
 
   // Whole-constellation preview & restore button if tab belongs to a group
   const localGrpCnt = !item._companion && item.workspaceId
-    ? allLocalGhosts.filter((g) => g.workspaceId === item.workspaceId).length
+    ? workspaceSizes.get(item.workspaceId) || 0
     : 0;
   const grpCount = item._companion ? Number(item.groupCount || 1) : localGrpCnt;
   if (grpCount >= 2) {
@@ -1161,10 +1190,7 @@ function buildCardActions(item) {
     bGrp.title = selectMode
       ? t('btnGroupSelectTitle', { n: grpCount }, lang)
       : t('btnGroupTitle', { n: grpCount }, lang);
-    bGrp.addEventListener('click', () => {
-      if (selectMode) toggleConstellationSelection(item);
-      else openExtConstellation(item);
-    });
+    bGrp.dataset.action = 'group';
     acts.append(bGrp);
   }
 
@@ -1175,31 +1201,19 @@ function buildCardActions(item) {
     bNote.className = 'sm';
     bNote.textContent = '📝';
     bNote.title = t('btnNoteTitle', {}, lang);
-    bNote.addEventListener('click', async () => {
-      const val = prompt(t('notePrompt', {}, lang), item.notes || '');
-      if (val !== null) {
-        await updateGhostTab(item.id, { notes: val.trim() });
-        refreshAll();
-      }
-    });
+    bNote.dataset.action = 'note';
 
     const bPin = document.createElement('button');
     bPin.className = 'sm';
     bPin.textContent = '📌';
     bPin.title = t('btnPinTitle', {}, lang);
-    bPin.addEventListener('click', async () => {
-      await updateGhostTab(item.id, { pinned: !item.pinned });
-      refreshAll();
-    });
+    bPin.dataset.action = 'pin';
 
     const bDel = document.createElement('button');
     bDel.className = 'sm danger';
     bDel.textContent = '✕';
     bDel.title = t('btnDeleteTitle', {}, lang);
-    bDel.addEventListener('click', async () => {
-      await deleteGhostTab(item.id);
-      refreshAll();
-    });
+    bDel.dataset.action = 'delete';
 
     acts.append(bNote, bPin, bDel);
   }
@@ -1418,7 +1432,7 @@ async function activateNextGhost() {
 function appendQueueControls(stageActions, list) {
   const lang = getLang(settings?.lang);
   currentVisibleGhosts = list;
-  const remaining = list.filter((it) => !openedIds.has(it.id)).length;
+  const remaining = openedIds.size ? list.reduce((n, it) => n + !openedIds.has(it.id), 0) : list.length;
 
   const bMode = document.createElement('button');
   bMode.className = 'sm' + (bgOpenMode ? ' primary' : '');
@@ -1675,9 +1689,25 @@ async function renderFoldersView(container, stageActions, lang) {
   await loadList(folderFilterQ);
 }
 
+let disposeWindows;
+let viewKey;
+let renderId = 0;
+
 function renderMain() {
+  if (!settings) return;
+  const revision = ++renderId;
+  clearTimeout(companionSearchTimer);
+  disposeWindows?.();
+  disposeWindows = null;
+  _extThumbObserver?.disconnect();
+  delete board.dataset.totalItems;
+  delete board.dataset.virtualized;
   const lang = getLang(settings?.lang);
   const q = document.getElementById('searchInput').value.trim().toLowerCase();
+  const nextKey = JSON.stringify([currentTab, q, filter, settings.viewMode]);
+  const scrollTop = viewKey === nextKey ? stage.scrollTop : 0;
+  if (viewKey !== nextKey) stage.scrollTop = 0;
+  viewKey = nextKey;
   const stageActions = document.getElementById('stageActions');
   stageActions.innerHTML = '';
   const container = document.getElementById('content');
@@ -1696,7 +1726,7 @@ function renderMain() {
       ? t('searchSubComp', { n: hits.length, bm: bmStr }, lang)
       : t('searchSubLocal', { n: hits.length }, lang);
     document.getElementById('searchMeta').textContent = `${hits.length} · ${(performance.now() - t0).toFixed(1)} ms`;
-    renderItemsContainer(container, hits, false);
+    renderItemsContainer(container, hits, false, scrollTop);
 
     // If Companion is connected, append ultra-fast SQLite-FTS5 hits (including 179k+ Bookmarks!)
     if (companionStatus) {
@@ -1727,7 +1757,7 @@ function renderMain() {
               frozenAt: (it.frozen_at || it.created_at || 0) * 1000,
               _companion: true
             }));
-          if (extra.length && document.getElementById('searchInput').value.trim().toLowerCase() === q) {
+          if (revision === renderId && extra.length && document.getElementById('searchInput').value.trim().toLowerCase() === q) {
             const div = document.createElement('div');
             div.className = 'divider';
             div.textContent = t('searchCompDivider', { n: extra.length, ms: data.elapsed_ms }, lang);
@@ -1735,7 +1765,10 @@ function renderMain() {
             const wrap = document.createElement('div');
             wrap.className = settings.viewMode === 'list' ? 'list-view' : 'cards-grid';
             for (const ex of extra) {
-              wrap.appendChild(buildCardElement(ex));
+              const card = buildCardElement(ex);
+              card.dataset.itemId = ex.id;
+              cardItems.set(card, ex);
+              wrap.appendChild(card);
             }
             container.appendChild(wrap);
           }
@@ -1766,7 +1799,7 @@ function renderMain() {
       stageActions.appendChild(rst);
     }
     appendQueueControls(stageActions, list);
-    renderItemsContainer(container, list, true);
+    renderItemsContainer(container, list, true, scrollTop);
     return;
   }
 
@@ -3924,7 +3957,10 @@ function renderSessionsExplorer(container, stageActions, lang) {
   container.appendChild(explorer);
 }
 
-function renderItemsContainer(container, items, groupByTime) {
+function renderItemsContainer(container, items, groupByTime, scrollTop) {
+  container.dataset.totalItems = items.length;
+  container.dataset.virtualized = items.length ? '1' : '0';
+  currentVisibleGhosts = items;
   const lang = getLang(settings?.lang);
   if (selectMode || selectedIds.size > 0) {
     renderBatchBar(container, items, lang);
@@ -3933,12 +3969,25 @@ function renderItemsContainer(container, items, groupByTime) {
     container.innerHTML = `<div class="empty">${t('emptyGhosts', {}, lang)}</div>`;
     return;
   }
-  const wrapCls = settings.viewMode === 'list' ? 'list-view' : 'cards-grid';
+  const sections = [];
+  const list = settings.viewMode === 'list';
+  function addSection(bucket) {
+    const grid = document.createElement('div');
+    grid.className = (list ? 'list-view' : 'cards-grid') + ' window-grid';
+    grid.setAttribute('role', 'list');
+    sections.push({ grid, items: bucket, rows: new Map() });
+    container.append(grid);
+  }
+  function mount() {
+    disposeWindows = mountWindows(stage, sections, list, item => {
+      const card = buildCardElement(item);
+      cardItems.set(card, item);
+      return card;
+    }, scrollTop);
+  }
   if (!groupByTime) {
-    const wrap = document.createElement('div');
-    wrap.className = wrapCls;
-    for (const it of items) wrap.appendChild(buildCardElement(it));
-    container.appendChild(wrap);
+    addSection(items);
+    mount();
     return;
   }
   const order = [
@@ -3948,9 +3997,15 @@ function renderItemsContainer(container, items, groupByTime) {
     t('bucketOlder', {}, lang),
     t('bucketSaved', {}, lang)
   ];
-  const groups = {};
+  const groups = Object.create(null);
+  const day = new Date();
+  day.setHours(0, 0, 0, 0);
+  const today = day.getTime();
+  const yesterday = day.setDate(day.getDate() - 1);
+  const week = day.setDate(day.getDate() - 6);
   for (const it of items) {
-    const b = timeBucket(it.frozenAt);
+    const ts = it.frozenAt;
+    const b = order[!ts ? 4 : ts >= today ? 0 : ts >= yesterday ? 1 : ts >= week ? 2 : 3];
     (groups[b] ||= []).push(it);
   }
   for (const b of order) {
@@ -3974,11 +4029,9 @@ function renderItemsContainer(container, items, groupByTime) {
       div.appendChild(gBtn);
     }
     container.appendChild(div);
-    const wrap = document.createElement('div');
-    wrap.className = wrapCls;
-    for (const it of groups[b]) wrap.appendChild(buildCardElement(it));
-    container.appendChild(wrap);
+    addSection(groups[b]);
   }
+  mount();
 }
 
 function downloadFile(filename, content, mime) {
@@ -4176,7 +4229,10 @@ function observeExtMissingThumbs() {
 
 const _extContentEl = document.getElementById('content');
 if (_extContentEl && typeof MutationObserver !== 'undefined') {
-  new MutationObserver(() => observeExtMissingThumbs()).observe(_extContentEl, { childList: true, subtree: true });
+  new MutationObserver(() => {
+    _extThumbObserver?.disconnect();
+    observeExtMissingThumbs();
+  }).observe(_extContentEl, { childList: true, subtree: true });
 }
 
 document.getElementById('btnBackfillThumbs')?.addEventListener('click', async () => {

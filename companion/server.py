@@ -6,7 +6,12 @@ Listens on 127.0.0.1:4884, uses ~20 MB RAM, serves Spatial Tab Canvas + JSON API
 
 from __future__ import annotations
 
+from collections import OrderedDict
+from contextlib import closing
+from functools import lru_cache
 import json
+import re
+import sqlite3
 import sys
 import threading
 import time
@@ -20,16 +25,8 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-import ai_engine
-import comet_bridge as cb
 import installer
-import native_host
-import obsidian_sync
-import rebuild_favicons
-import thumbnails
 import vault
-import backup_manager
-import history_stats
 
 UI_PATH = HERE / "ui.html"
 _FAVICON_PNG: bytes | None = None
@@ -39,7 +36,8 @@ _UPDATE_CACHE: dict[str, Any] = {"ts": 0, "data": None}
 def _get_favicon_png() -> bytes:
     global _FAVICON_PNG
     if _FAVICON_PNG is None:
-        _, _FAVICON_PNG = rebuild_favicons.make_vault_icon_pngs()
+        icon = HERE.parent / "extension" / "icons" / "icon32.png"
+        _FAVICON_PNG = (icon if icon.exists() else HERE / "logo.png").read_bytes()
     return _FAVICON_PNG
 
 
@@ -49,7 +47,11 @@ def _reaper_loop() -> None:
     last_obsidian_check = 0.0
     while True:
         try:
-            res = cb.run_reaper_tick()
+            cfg = vault.load_config()
+            res = {}
+            if cfg.get("auto_reaper_enabled"):
+                import comet_bridge as cb
+                res = cb.run_reaper_tick()
             if res.get("reaped", 0) > 0:
                 reasons = ",".join(res.get("reasons", [])) or "idle"
                 print(
@@ -79,7 +81,10 @@ def _reaper_loop() -> None:
             last_backup_check = now
             try:
                 cfg = vault.load_config()
-                bak_res = backup_manager.maybe_run_scheduled_backup(cfg)
+                bak_res = None
+                if cfg.get("auto_backup_enabled"):
+                    import backup_manager
+                    bak_res = backup_manager.maybe_run_scheduled_backup(cfg)
                 if bak_res:
                     print(
                         f"[backup] auto-backup created: {bak_res['name']} ({bak_res['size_mb']} MB)",
@@ -92,7 +97,10 @@ def _reaper_loop() -> None:
             last_obsidian_check = now
             try:
                 cfg = vault.load_config()
-                obs_res = obsidian_sync.maybe_run_scheduled_obsidian_sync(cfg)
+                obs_res = None
+                if cfg.get("obsidian_auto_sync_enabled"):
+                    import obsidian_sync
+                    obs_res = obsidian_sync.maybe_run_scheduled_obsidian_sync(cfg)
                 if obs_res:
                     print(
                         f"[obsidian] auto-sync exported {obs_res.get('tabs_exported', 0)} tabs -> {obs_res.get('file')}",
@@ -104,38 +112,243 @@ def _reaper_loop() -> None:
         time.sleep(60)
 
 
+JSON_TYPE = "application/json; charset=utf-8"
+VAULT_READS = {
+    "/api/overview", "/api/search", "/api/folders", "/api/folders/search",
+    "/api/folder-preview", "/api/recent-batches", "/api/constellation",
+    "/api/clusters", "/api/export",
+}
+
+
+def _stamp(path):
+    try:
+        st = path.stat()
+        return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size
+    except FileNotFoundError:
+        return None
+
+
+def _gzip_accepted(header):
+    for part in header.lower().split(","):
+        token, _, params = part.partition(";")
+        if token.strip() == "gzip":
+            return not params or bool(re.fullmatch(r"\s*q\s*=\s*(?:1(?:\.0{0,3})?|0?\.\d{0,2}[1-9]0*)\s*", params))
+    return False
+
+
+def _encode(data, compress):
+    if compress and len(data) >= 768:
+        import zlib
+        encoder = zlib.compressobj(5, wbits=31)
+        return encoder.compress(data) + encoder.flush(), True
+    return data, False
+
+
+def _json(payload):
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+@lru_cache(maxsize=2)
+def _html(stamp, compress):
+    from hashlib import sha256
+    data, encoded = _encode(UI_PATH.read_bytes(), compress)
+    return data, encoded, '"' + sha256(data).hexdigest() + '"'
+
+
+def _query(path, qs, conn):
+    def arg(key, default=""):
+        return qs.get(key, [default])[0]
+
+    def limit(default, maximum=200):
+        return min(maximum, max(1, int(arg("limit", default))))
+
+    if path == "/api/overview":
+        return vault.get_stats(conn=conn)
+    if path == "/api/search":
+        items, ms = vault.search_items(
+            arg("q"), kind=arg("kind", "all"), domain=arg("domain"), folder=arg("folder"),
+            session_id=arg("session_id"), tag=arg("tag"), limit=limit(80),
+            offset=max(0, int(arg("offset", 0))), conn=conn,
+        )
+        return {"items": items, "elapsed_ms": ms, "count": len(items)}
+    if path == "/api/folders":
+        return vault.list_folder_view(arg("prefix"), limit(120), max(0, int(arg("offset", 0))), conn=conn)
+    if path == "/api/folders/search":
+        return vault.search_folders(arg("q"), limit(40, 100), conn=conn)
+    if path == "/api/folder-preview":
+        return vault.get_folder_preview(arg("folder"), limit(30, 60), conn=conn)
+    if path == "/api/recent-batches":
+        return {"batches": vault.get_recent_batches(limit(12, 30), conn=conn)}
+    if path == "/api/constellation":
+        item = arg("item_id")
+        return vault.get_constellation(
+            item_id=int(item) if item.isdigit() else None, session_id=arg("session_id"),
+            folder=arg("folder"), domain=arg("domain"), limit=limit(60, 80), conn=conn,
+        )
+    if path == "/api/clusters":
+        return {"clusters": vault.get_clusters(conn=conn)}
+    raise ValueError("Unknown query")
+
+
+class VaultResponses:
+    """One serialized read-only snapshot at a time. Never hold it during network I/O."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.reader = None
+        self.entries = OrderedDict()
+        self.size = 0
+        self.version = self.identity = None
+
+    def close(self):
+        with self.lock:
+            self.entries.clear()
+            self.size = 0
+            if self.reader is not None:
+                self.reader.close()
+                self.reader = None
+            self.version = self.identity = None
+
+    def _sync(self):
+        stamp = _stamp(vault.DB_PATH)
+        if not stamp or stamp[:2] != self.identity:
+            self.close()
+            if not stamp:
+                raise FileNotFoundError("Vault unavailable")
+            self.reader = sqlite3.connect(vault.DB_PATH.as_uri() + "?mode=ro", uri=True,
+                                          timeout=5, check_same_thread=False)
+            self.reader.row_factory = sqlite3.Row
+            self.reader.execute("PRAGMA cache_size=-1024")
+            self.identity = stamp[:2]
+        # data_version is comparable only on the same connection. It catches
+        # external WAL commits even when the main file timestamp hasn't moved.
+        version = stamp, self.reader.execute("PRAGMA data_version").fetchone()[0]
+        if version != self.version:
+            self.entries.clear()
+            self.size = 0
+            self.version = version
+
+    def get(self, path, query, compress):
+        export = path == "/api/export"
+        overview = path == "/api/overview"
+        extra = None
+        if overview:
+            import comet_bridge as cb
+            extra = _stamp(vault.CONFIG_PATH), _stamp(cb.COMET_BOOKMARKS_PATH)
+        key = path, query, compress, extra
+        with self.lock:
+            self._sync()
+            hit = self.entries.get(key)
+            if hit and hit[0] > time.monotonic():
+                self.entries.move_to_end(key)
+                return hit[1]
+            generation = self.version
+            reader = self.reader
+            qs = urllib.parse.parse_qs(query)
+            if not export:
+                reader.execute("BEGIN")
+                try:
+                    payload = _query(path, qs, reader)
+                finally:
+                    reader.rollback()
+
+        mime, filename = JSON_TYPE, None
+        if export:
+            import backup_manager
+            result = backup_manager.export_vault(
+                scope=qs.get("scope", ["all"])[0], fmt=qs.get("fmt", ["json"])[0],
+                folder=qs.get("folder", [""])[0],
+            )
+            mime, filename = result["mime"], result["filename"]
+            data = result["data"].encode()
+        else:
+            if overview:
+                cfg = vault.load_config()
+                cfg["ai_api_key"] = ""
+                payload = {
+                    "stats": payload, "config": cfg, "comet": cb.get_comet_telemetry(),
+                    "comet_bookmarks_mb": round(extra[1][3] / 1048576, 2) if extra[1] else 0.0,
+                }
+            data = _json(payload)
+        data, encoded = _encode(data, compress)
+        result = data, mime, filename, encoded
+        ttl = 1 if export or overview else 60
+        with self.lock:
+            if (self.version == generation and self.reader is reader
+                    and len(data) <= 512 * 1024 and len(query) <= 4096):
+                previous = self.entries.pop(key, None)
+                if previous:
+                    self.size -= len(previous[1][0])
+                self.entries[key] = time.monotonic() + ttl, result
+                self.size += len(data)
+                while self.size > 2 * 1024 * 1024 or len(self.entries) > 96:
+                    self.size -= len(self.entries.popitem(last=False)[1][1][0])
+        return result
+
+
+_RESPONSES = VaultResponses()
+_LOCAL = r"(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?"
+_EXTENSION = re.compile(r"(?:chrome|moz)-extension://[a-z0-9_-]+", re.I)
+
+
+def _ai_error_status(exc: Exception) -> int:
+    if isinstance(exc, ValueError):
+        return 400
+    msg = str(exc).lower()
+    if isinstance(exc, (TimeoutError, OSError)) or "connection failed" in msg or "timed out" in msg:
+        return 503
+    if msg.startswith("http "):
+        return 502
+    return 500
+
+
+def _local(value):
+    match = re.fullmatch(_LOCAL, value, re.I)
+    return bool(match and (not match[1] or int(match[1]) <= 65535))
+
+
 class TabOSHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-        return  # silent unless error
+        return
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Vary", "Origin, Accept-Encoding")
+        super().end_headers()
 
     def _validate_host(self) -> bool:
-        """Prevents DNS-rebinding attacks against 127.0.0.1."""
-        host = (self.headers.get("Host") or "").strip().lower()
-        if not host:
-            return True
-        host_no_port = host.split(":", 1)[0]
-        return host_no_port in ("127.0.0.1", "localhost", "[::1]")
-
-    def _validate_post_csrf(self) -> tuple[bool, str]:
-        """Blocks cross-site CSRF POSTs (e.g. text/plain form submits from arbitrary websites)."""
-        if not self._validate_host():
-            return False, "Forbidden Host header"
-        origin = (self.headers.get("Origin") or "").strip()
-        if origin and not origin.startswith(("chrome-extension://", "moz-extension://", "http://127.0.0.1", "http://localhost")):
-            return False, "Forbidden Origin"
-        sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
-        if sfs == "cross-site" and not origin.startswith(("chrome-extension://", "moz-extension://")):
-            return False, "Forbidden cross-site request"
-        ctype = (self.headers.get("Content-Type") or "").strip().lower()
-        if ctype and not ctype.startswith("application/json"):
-            return False, "Content-Type must be application/json"
-        return True, ""
+        hosts = self.headers.get_all("Host", [])
+        if not hosts:
+            return self.request_version == "HTTP/1.0"
+        return len(hosts) == 1 and _local(hosts[0].strip())
 
     def _cors_origin(self) -> str:
-        origin = self.headers.get("Origin") or ""
-        if origin.startswith(("chrome-extension://", "moz-extension://", "http://127.0.0.1", "http://localhost")):
+        origins = self.headers.get_all("Origin", [])
+        if len(origins) != 1:
+            return ""
+        origin = origins[0].strip()
+        if _EXTENSION.fullmatch(origin) or (origin.lower().startswith("http://") and _local(origin[7:])):
             return origin
         return ""
+
+    def _trusted_source(self):
+        origin = self._cors_origin()
+        if "Origin" in self.headers and not origin:
+            return False
+        sites = self.headers.get_all("Sec-Fetch-Site", [])
+        return (not sites or (len(sites) == 1 and sites[0].strip().lower() in
+                              ("none", "same-origin", "same-site")) or bool(_EXTENSION.fullmatch(origin)))
+
+    def _validate_post_csrf(self) -> tuple[bool, str]:
+        if not self._validate_host():
+            return False, "Forbidden Host header"
+        if not self._trusted_source():
+            return False, "Forbidden Origin"
+        if "Content-Type" in self.headers and self.headers.get_content_type() != "application/json":
+            return False, "Content-Type must be application/json"
+        return True, ""
 
     def _send_cors_headers(self) -> None:
         orig = self._cors_origin()
@@ -145,35 +358,38 @@ class TabOSHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
     def do_OPTIONS(self) -> None:
+        if not self._validate_host() or not self._trusted_source():
+            self.send_error(403)
+            return
         self.send_response(HTTPStatus.NO_CONTENT)
         self._send_cors_headers()
         self.end_headers()
 
     def _send_json(self, payload: Any, status: int = 200) -> None:
-        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self._send_cors_headers()
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(raw)
+        data, encoded = _encode(_json(payload), self._compress() and status == 200)
+        self._send_bytes(data, JSON_TYPE, status=status, encoded=encoded)
 
-    def _send_bytes(
-        self,
-        data: bytes,
-        content_type: str,
-        filename: str | None = None,
-        status: int = 200,
-    ) -> None:
-        self.send_response(status)
+    def _compress(self):
+        return _gzip_accepted(self.headers.get("Accept-Encoding", ""))
+
+    def _send_bytes(self, data, content_type, filename=None, encoded=False, *, status=200, etag=None):
+        tags = [s.strip().removeprefix("W/") for s in self.headers.get("If-None-Match", "").split(",")]
+        unchanged = etag and (etag in tags or "*" in tags)
+        self.send_response(304 if unchanged else status)
         self._send_cors_headers()
+        self.send_header("Cache-Control", "private, no-cache" if etag else "no-store")
+        if etag:
+            self.send_header("ETag", etag)
+        if unchanged:
+            self.end_headers()
+            return
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", content_type)
         if filename:
-            safe_fn = filename.replace('"', "")
+            safe_fn = re.sub(r'[\r\n"]', "", filename)
             self.send_header("Content-Disposition", f'attachment; filename="{safe_fn}"')
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
 
@@ -181,29 +397,38 @@ class TabOSHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0:
             return {}
-        raw = self.rfile.read(min(length, max_bytes))
-        try:
-            return json.loads(raw.decode("utf-8"))
-        except Exception:
-            return {}
+        if length > max_bytes:
+            raise ValueError("Request too large")
+        payload = json.loads(self.rfile.read(length))
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a JSON object")
+        return payload
 
     def do_GET(self) -> None:
+        try:
+            self._get()
+        except (ValueError, OverflowError) as exc:
+            self._send_json({"ok": False, "error": str(exc)}, status=400)
+        except (sqlite3.Error, FileNotFoundError):
+            self._send_json({"ok": False, "error": "Vault unavailable"}, status=503)
+
+    def _get(self):
         if not self._validate_host():
             self._send_json({"ok": False, "error": "Forbidden Host"}, status=403)
             return
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
-        qs = urllib.parse.parse_qs(parsed.query)
-
-        if path in ("/", "/index.html"):
-            html_bytes = UI_PATH.read_bytes()
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(html_bytes)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(html_bytes)
+        if path in ("/api/export", "/api/backups/download") and not self._trusted_source():
+            self._send_json({"ok": False, "error": "Forbidden Origin"}, status=403)
             return
+        if path in VAULT_READS:
+            self._send_bytes(*_RESPONSES.get(path, parsed.query, self._compress()))
+            return
+        if path in ("/", "/index.html"):
+            data, encoded, tag = _html(_stamp(UI_PATH), self._compress())
+            self._send_bytes(data, "text/html; charset=utf-8", encoded=encoded, etag=tag)
+            return
+        qs = urllib.parse.parse_qs(parsed.query)
 
         if path in ("/favicon.ico", "/favicon.png"):
             png = _get_favicon_png()
@@ -256,7 +481,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
             if not fname.endswith((".jpg", ".webp", ".png")) or "/" in fname or ".." in fname:
                 self.send_error(404)
                 return
-            tpath = thumbnails.THUMBS_DIR / fname
+            tpath = vault.DATA_DIR / "thumbs" / fname
             if not tpath.exists():
                 self.send_error(404)
                 return
@@ -272,6 +497,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/favicon":
+            import thumbnails
             dom = (qs.get("domain") or [""])[0]
             raw = thumbnails.get_cached_domain_favicon(dom)
             max_age = 604800 if raw else 300
@@ -289,11 +515,14 @@ class TabOSHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/backfill-status":
+            import thumbnails
             self._send_json({"ok": True, **thumbnails.get_backfill_status()})
             return
 
         if path == "/api/bridge/status":
-            stats = vault.get_stats()
+            import obsidian_sync
+            import ai_engine
+            stats = vault.get_stats(counts_only=True)
             cfg = vault.load_config()
             ov = obsidian_sync.get_obsidian_vault_path()
             ext_info = installer.extension_disk_info()
@@ -325,6 +554,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/ai/config":
+            import ai_engine
             self._send_json({"ok": True, **ai_engine.get_public_ai_config()})
             return
 
@@ -336,128 +566,15 @@ class TabOSHandler(BaseHTTPRequestHandler):
             self._send_json(_UPDATE_CACHE["data"])
             return
 
-        if path == "/api/overview":
-            stats = vault.get_stats()
-            telemetry = cb.get_comet_telemetry()
-            cfg = vault.load_config()
-            bm_mb = (
-                round(cb.COMET_BOOKMARKS_PATH.stat().st_size / (1024 * 1024), 2)
-                if cb.COMET_BOOKMARKS_PATH.exists()
-                else 0.0
-            )
-            safe_cfg = dict(cfg)
-            if safe_cfg.get("ai_api_key"):
-                safe_cfg["ai_api_key"] = ""
-            self._send_json(
-                {
-                    "stats": stats,
-                    "comet": telemetry,
-                    "comet_bookmarks_mb": bm_mb,
-                    "config": safe_cfg,
-                }
-            )
-            return
-
         if path == "/api/live":
+            import comet_bridge as cb
             tabs = cb.list_live_tabs()
             telemetry = cb.get_comet_telemetry()
             self._send_json({"tabs": tabs, "comet": telemetry})
             return
 
-        if path == "/api/search":
-            q = (qs.get("q") or [""])[0]
-            kind = (qs.get("kind") or ["all"])[0]
-            domain = (qs.get("domain") or [""])[0]
-            folder = (qs.get("folder") or [""])[0]
-            session_id = (qs.get("session_id") or [""])[0]
-            tag = (qs.get("tag") or [""])[0]
-            limit = min(200, max(1, int((qs.get("limit") or ["80"])[0])))
-            offset = max(0, int((qs.get("offset") or ["0"])[0]))
-            items, ms = vault.search_items(
-                q,
-                kind=kind,
-                domain=domain,
-                folder=folder,
-                session_id=session_id,
-                tag=tag,
-                limit=limit,
-                offset=offset,
-            )
-            self._send_json({"items": items, "elapsed_ms": ms, "count": len(items)})
-            return
-
-        if path == "/api/folders":
-            prefix = (qs.get("prefix") or [""])[0]
-            limit = min(200, max(1, int((qs.get("limit") or ["120"])[0])))
-            offset = max(0, int((qs.get("offset") or ["0"])[0]))
-            res = vault.list_folder_view(prefix, limit=limit, offset=offset)
-            self._send_json(res)
-            return
-
-        if path == "/api/folders/search":
-            q = (qs.get("q") or [""])[0]
-            limit = min(100, max(1, int((qs.get("limit") or ["40"])[0])))
-            res = vault.search_folders(q, limit=limit)
-            self._send_json(res)
-            return
-
-        if path == "/api/folder-preview":
-            folder = (qs.get("folder") or [""])[0]
-            limit = min(60, max(1, int((qs.get("limit") or ["30"])[0])))
-            res = vault.get_folder_preview(folder, limit=limit)
-            self._send_json(res)
-            return
-
-        if path == "/api/recent-batches":
-            limit = min(30, max(1, int((qs.get("limit") or ["12"])[0])))
-            self._send_json({"batches": vault.get_recent_batches(limit=limit)})
-            return
-
-        if path == "/api/constellation":
-            item_id_raw = (qs.get("item_id") or [""])[0]
-            item_id = int(item_id_raw) if item_id_raw.isdigit() else None
-            session_id = (qs.get("session_id") or [""])[0]
-            folder = (qs.get("folder") or [""])[0]
-            domain = (qs.get("domain") or [""])[0]
-            limit = min(80, max(1, int((qs.get("limit") or ["60"])[0])))
-            res = vault.get_constellation(
-                item_id=item_id,
-                session_id=session_id,
-                folder=folder,
-                domain=domain,
-                limit=limit,
-            )
-            self._send_json(res)
-            return
-
-        if path == "/api/clusters":
-            conn = vault.get_conn()
-            rows = conn.execute(
-                """
-                SELECT domain, COUNT(*) as cnt
-                FROM items
-                WHERE status != 'trashed' AND kind='ghost_tab' AND domain != ''
-                GROUP BY domain
-                ORDER BY cnt DESC
-                LIMIT 24
-                """
-            ).fetchall()
-            clusters = []
-            for r in rows:
-                dom = r["domain"]
-                sample = [
-                    dict(x)
-                    for x in conn.execute(
-                        "SELECT id, title, url, frozen_at, tags, excerpt, thumb, domain FROM items WHERE status!='trashed' AND kind='ghost_tab' AND domain=? ORDER BY frozen_at DESC LIMIT 10",
-                        (dom,),
-                    ).fetchall()
-                ]
-                clusters.append({"domain": dom, "count": r["cnt"], "items": sample})
-            conn.close()
-            self._send_json({"clusters": clusters})
-            return
-
         if path == "/api/domain-stats":
+            import history_stats
             range_key = (qs.get("range") or ["24h"])[0]
             sort = (qs.get("sort") or ["desc"])[0]
             q = (qs.get("q") or [""])[0]
@@ -476,6 +593,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/domain-stats/urls":
+            import history_stats
             dom = (qs.get("domain") or [""])[0]
             range_key = (qs.get("range") or ["24h"])[0]
             try:
@@ -492,6 +610,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/backups":
+            import backup_manager
             cfg = vault.load_config()
             self._send_json(
                 {
@@ -503,6 +622,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/backups/download":
+            import backup_manager
             name = (qs.get("name") or [""])[0]
             try:
                 cfg = vault.load_config()
@@ -516,17 +636,6 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
 
-        if path == "/api/export":
-            scope = (qs.get("scope") or ["all"])[0]
-            fmt = (qs.get("fmt") or ["json"])[0]
-            folder = (qs.get("folder") or [""])[0]
-            try:
-                res = backup_manager.export_vault(scope=scope, fmt=fmt, folder=folder)
-                self._send_bytes(res["data"].encode("utf-8"), res["mime"], filename=res["filename"])
-            except ValueError as exc:
-                self._send_json({"ok": False, "error": str(exc)}, status=400)
-            return
-
         self._send_json({"error": "not found"}, status=404)
 
     def do_POST(self) -> None:
@@ -536,15 +645,21 @@ class TabOSHandler(BaseHTTPRequestHandler):
             return
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
-        body = self._read_json(max_bytes=25_000_000 if path == "/api/import" else 2_000_000)
+        try:
+            body = self._read_json(max_bytes=25_000_000 if path == "/api/import" else 2_000_000)
+        except ValueError as exc:
+            self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
 
         try:
             if path == "/api/focus":
+                import comet_bridge as cb
                 ok = cb.focus_live_tab(int(body["window_idx"]), int(body["tab_idx"]))
                 self._send_json({"ok": ok})
                 return
 
             if path == "/api/thaw":
+                import comet_bridge as cb
                 res = cb.thaw_item(
                     int(body["id"]),
                     new_window=bool(body.get("new_window", False)),
@@ -555,6 +670,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/thaw-batch":
+                import comet_bridge as cb
                 ids = body.get("ids") or []
                 res = cb.thaw_batch(
                     ids,
@@ -566,6 +682,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/thaw-constellation":
+                import comet_bridge as cb
                 item_id_val = body.get("item_id")
                 item_id = int(item_id_val) if item_id_val is not None and str(item_id_val).isdigit() else None
                 res = cb.thaw_constellation(
@@ -581,6 +698,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/open-folder":
+                import comet_bridge as cb
                 res = cb.open_folder_in_comet(
                     str(body.get("folder") or ""),
                     new_window=bool(body.get("new_window", True)),
@@ -591,6 +709,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/bookmarks/add":
+                import comet_bridge as cb
                 iid_val = body.get("item_id")
                 iid = int(iid_val) if iid_val is not None and str(iid_val).isdigit() else None
                 res = cb.add_bookmark_to_folder(
@@ -603,6 +722,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/open-url":
+                import comet_bridge as cb
                 target_url = str(body.get("url") or "").strip()
                 if not target_url.startswith(("http://", "https://")):
                     self._send_json({"ok": False, "error": "Only http:// and https:// URLs are allowed"}, status=400)
@@ -616,26 +736,31 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/snapshot-all":
+                import comet_bridge as cb
                 res = cb.snapshot_all_live_tabs(close_after=False, keep_window_1=False)
                 self._send_json({"ok": True, **res})
                 return
 
             if path == "/api/freeze-inactive":
+                import comet_bridge as cb
                 res = cb.snapshot_all_live_tabs(close_after=True, keep_window_1=True)
                 self._send_json({"ok": True, **res})
                 return
 
             if path == "/api/freeze-all":
+                import comet_bridge as cb
                 res = cb.snapshot_all_live_tabs(close_after=True, keep_window_1=False)
                 self._send_json({"ok": True, **res})
                 return
 
             if path == "/api/merge-windows":
+                import comet_bridge as cb
                 res = cb.merge_all_windows(skip_media=bool(body.get("skip_media", True)))
                 self._send_json({"ok": True, **res})
                 return
 
             if path == "/api/freeze-window":
+                import comet_bridge as cb
                 res = cb.freeze_window(
                     int(body["window_idx"]),
                     name=str(body.get("name") or ""),
@@ -645,6 +770,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/freeze-tab":
+                import comet_bridge as cb
                 res = cb.freeze_single_tab(
                     int(body["window_idx"]),
                     int(body["tab_idx"]),
@@ -654,6 +780,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/context-swap":
+                import comet_bridge as cb
                 res = cb.context_swap_session(
                     str(body["session_id"]),
                     freeze_current_window=bool(body.get("freeze_current", True)),
@@ -664,8 +791,10 @@ class TabOSHandler(BaseHTTPRequestHandler):
             if path == "/api/item-action":
                 item_id = int(body["id"])
                 action = str(body["action"])
-                conn = vault.get_conn()
-                with conn:
+                if action not in {"pin", "trash", "archive", "thawed", "restore_ghost"}:
+                    self._send_json({"ok": False, "error": "Unknown item action"}, status=400)
+                    return
+                with closing(vault.get_conn()) as conn, conn:
                     if action == "pin":
                         conn.execute("UPDATE items SET pinned = CASE WHEN pinned=1 THEN 0 ELSE 1 END WHERE id=?", (item_id,))
                     elif action == "trash":
@@ -679,7 +808,6 @@ class TabOSHandler(BaseHTTPRequestHandler):
                         )
                     elif action == "restore_ghost":
                         conn.execute("UPDATE items SET kind='ghost_tab', status='warm' WHERE id=?", (item_id,))
-                conn.close()
                 self._send_json({"ok": True})
                 return
 
@@ -729,6 +857,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/ai/config":
+                import ai_engine
                 try:
                     res = ai_engine.save_ai_config(body)
                     self._send_json({"ok": True, **res})
@@ -737,6 +866,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/ai/models":
+                import ai_engine
                 try:
                     res = ai_engine.list_models(override=body if isinstance(body, dict) and body else None)
                     self._send_json(res)
@@ -745,11 +875,13 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/ai/test":
+                import ai_engine
                 res = ai_engine.test_connection(override=body if isinstance(body, dict) and body else None)
                 self._send_json(res, status=200 if res.get("ok") else 400)
                 return
 
             if path == "/api/ai/analyze":
+                import ai_engine
                 try:
                     res = ai_engine.analyze_tabs(
                         query=str(body.get("query") or ""),
@@ -761,10 +893,11 @@ class TabOSHandler(BaseHTTPRequestHandler):
                     )
                     self._send_json(res, status=200 if res.get("ok") else 400)
                 except Exception as exc:
-                    self._send_json({"ok": False, "error": str(exc)}, status=500)
+                    self._send_json({"ok": False, "error": str(exc)}, status=_ai_error_status(exc))
                 return
 
             if path == "/api/ai/organize":
+                import ai_engine
                 try:
                     res = ai_engine.organize_tabs(
                         scope=str(body.get("scope") or "ghost"),
@@ -776,30 +909,34 @@ class TabOSHandler(BaseHTTPRequestHandler):
                     )
                     self._send_json(res, status=200 if res.get("ok") else 400)
                 except Exception as exc:
-                    self._send_json({"ok": False, "error": str(exc)}, status=500)
+                    self._send_json({"ok": False, "error": str(exc)}, status=_ai_error_status(exc))
                 return
 
             if path == "/api/ai/apply-organization":
+                import ai_engine
                 try:
                     res = ai_engine.apply_companion_organization(
                         body.get("clusters") if isinstance(body.get("clusters"), list) else []
                     )
                     self._send_json(res)
                 except Exception as exc:
-                    self._send_json({"ok": False, "error": str(exc)}, status=500)
+                    self._send_json({"ok": False, "error": str(exc)}, status=_ai_error_status(exc))
                 return
 
             if path == "/api/reaper/tick":
+                import comet_bridge as cb
                 res = cb.run_reaper_tick()
                 self._send_json({"ok": True, **res})
                 return
 
             if path == "/api/slim-bookmarks":
+                import comet_bridge as cb
                 res = cb.slim_comet_bookmarks(restart_comet=True)
                 self._send_json(res)
                 return
 
             if path == "/api/thumbs/enrich-visible":
+                import thumbnails
                 raw_ids = body.get("ids") if isinstance(body.get("ids"), list) else []
                 res = thumbnails.enrich_item_ids(
                     raw_ids,
@@ -809,6 +946,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/backfill-thumbs":
+                import thumbnails
                 raw_ids = body.get("ids") if isinstance(body.get("ids"), list) else None
                 res = thumbnails.backfill_ghost_thumbnails(
                     limit=int(body.get("limit", 250)),
@@ -822,11 +960,13 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/bridge/sync-tab":
+                import native_host
                 res = native_host.handle_message({"action": "sync_tab", **body})
                 self._send_json(res)
                 return
 
             if path == "/api/bridge/protected-tabs":
+                import comet_bridge as cb
                 res = cb.update_protected_tabs(
                     media_urls=body.get("media_urls") if isinstance(body.get("media_urls"), list) else [],
                     protected_urls=body.get("protected_urls") if isinstance(body.get("protected_urls"), list) else [],
@@ -835,6 +975,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/bridge/obsidian-sync":
+                import obsidian_sync
                 res = obsidian_sync.sync_ghost_tabs_to_obsidian(days=int(body.get("days", 14)))
                 self._send_json(res)
                 return
@@ -850,6 +991,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/backups/create":
+                import backup_manager
                 fmt = str(body.get("fmt") or "sqlite_gz")
                 try:
                     res = backup_manager.create_backup(fmt=fmt, kind="manual")
@@ -859,9 +1001,12 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/backups/restore":
+                import backup_manager
                 name = str(body.get("name") or "")
                 try:
-                    res = backup_manager.restore_backup(name)
+                    with _RESPONSES.lock:
+                        _RESPONSES.close()
+                        res = backup_manager.restore_backup(name)
                     self._send_json(res)
                 except FileNotFoundError as exc:
                     self._send_json({"ok": False, "error": str(exc)}, status=404)
@@ -870,6 +1015,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/backups/delete":
+                import backup_manager
                 name = str(body.get("name") or "")
                 try:
                     res = backup_manager.delete_backup(name)
@@ -881,6 +1027,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/import":
+                import backup_manager
                 content = str(body.get("content") or "")
                 fmt = str(body.get("fmt") or "auto")
                 target_kind = str(body.get("target_kind") or "")
@@ -902,6 +1049,10 @@ class TabOSHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": str(exc)}, status=500)
 
 
+class LocalServer(ThreadingHTTPServer):
+    request_queue_size = 128
+
+
 def main() -> None:
     vault.init_db()
     cfg = vault.load_config()
@@ -910,7 +1061,7 @@ def main() -> None:
     reaper_thread = threading.Thread(target=_reaper_loop, daemon=True)
     reaper_thread.start()
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), TabOSHandler)
+    server = LocalServer(("127.0.0.1", port), TabOSHandler)
     print(f"Ghost-Tab OS running at http://127.0.0.1:{port}", flush=True)
     try:
         server.serve_forever()
@@ -918,6 +1069,7 @@ def main() -> None:
         pass
     finally:
         server.server_close()
+        _RESPONSES.close()
 
 
 if __name__ == "__main__":

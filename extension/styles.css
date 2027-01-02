@@ -906,3 +906,32 @@ body.sidepanel .ai-grid, body.sidepanel .ai-row-2 { grid-template-columns: 1fr; 
 .ai-status-msg.ok { background: var(--emerald-soft); color: var(--emerald); }
 .ai-status-msg.err { background: var(--danger-soft); color: var(--danger); }
 .ai-actions-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* Virtual rows share their geometry with windowed.js. */
+main.stage { min-width: 0; scrollbar-gutter: stable; }
+.window-grid { display: block; position: relative; overflow-anchor: none; }
+.window-row {
+  position: absolute; inset-inline: 0; height: var(--row-size);
+  display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 15px;
+}
+.window-row > * { height: var(--row-size); min-width: 0; content-visibility: auto; }
+.window-row .v-thumb { aspect-ratio: auto; flex: 1 1 0; min-height: 115px; }
+.window-row .v-body { flex: 0 0 auto; min-height: 109px; }
+.window-row .v-note, .window-row .l-sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; }
+.window-row .v-acts { flex-shrink: 0; }
+.window-row .v-acts button { padding-inline: 6px; }
+.window-row .l-row { grid-template-columns: 96px minmax(0, 1fr) auto; }
+.window-row .l-row.select-mode { grid-template-columns: auto 96px minmax(0, 1fr) auto; }
+.list-view.window-grid { container-type: inline-size; }
+@container (width < 560px) {
+  .window-row .l-row, .window-row .l-row.select-mode {
+    grid-template-columns: 56px minmax(0, 1fr); gap: 6px; position: relative;
+  }
+  .window-row .l-thumb { width: 56px; height: 40px; }
+  .window-row .l-row .sel-chk { position: absolute; top: 5px; left: 5px; }
+  .window-row .l-row .v-acts { grid-column: 1 / -1; justify-self: end; }
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

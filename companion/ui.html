@@ -7,19 +7,19 @@
   <link rel="icon" type="image/png" href="/favicon.png?v=1.9.6" />
   <style>
     :root {
-      /* Light Theme (Phantom Cut — clean, high-contrast Cobalt + Mint) */
-      --bg: #f5f7fc;
+      /* Light Theme (Apple-restraint Phantom Cut — crisp neutral Cobalt + Mint) */
+      --bg: #f6f7f9;
       --surface: #ffffff;
       --surface-soft: #f8fafc;
-      --hover: #eef3fb;
-      --border: #dce4f2;
-      --border-strong: #c4d2e8;
+      --hover: #eef2f8;
+      --border: #e1e6ef;
+      --border-strong: #c8d2e3;
       --text: #0f172a;
       --text-2: #475569;
-      --muted: #5b6b82;
+      --muted: #64748b;
       --accent: #1d4ed8;
       --accent-soft: #e8efff;
-      --emerald: #10b981;
+      --emerald: #059669;
       --emerald-soft: #dcfce7;
       --purple: #7c3aed;
       --purple-soft: #f5f3ff;
@@ -27,9 +27,9 @@
       --amber-soft: #fffbeb;
       --danger: #dc2626;
       --danger-soft: #fef2f2;
-      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
       --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
-      --radius: 13px;
+      --radius: 14px;
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
     }
@@ -74,13 +74,23 @@
     .topbar {
       height: 60px;
       flex-shrink: 0;
-      background: var(--surface);
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      backdrop-filter: saturate(160%) blur(14px);
+      -webkit-backdrop-filter: saturate(160%) blur(14px);
       border-bottom: 1px solid var(--border);
       padding: 0 18px;
       display: flex;
       align-items: center;
       gap: 14px;
       z-index: 30;
+    }
+    button:focus-visible, input:focus-visible, select:focus-visible, .sb-item:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .sb-count, .ram-pill, .search-meta, .queue-stat { font-variant-numeric: tabular-nums; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
     }
     .brand {
       display: flex;
@@ -334,6 +344,8 @@
       box-shadow: var(--shadow-sm);
       display: flex;
       flex-direction: column;
+      content-visibility: auto;
+      contain-intrinsic-size: 272px 286px;
       transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
       cursor: pointer;
     }
@@ -1531,15 +1543,56 @@
       return await r.json();
     }
 
+    let _ghostShownLimit = 48;
+    let _ghostMoreObserver = null;
+    let _livePollInFlight = false;
+
+    async function refreshLiveAsync(isAutoPoll = false) {
+      if (_livePollInFlight) return;
+      _livePollInFlight = true;
+      try {
+        const lv = await api('/api/live');
+        liveTabs = lv.tabs || [];
+        if (overview && lv.comet) overview.comet = lv.comet;
+        if (overview) {
+          const pill = document.getElementById('ramPill');
+          if (pill && lv.comet) {
+            pill.textContent = `Comet: ${liveTabs.length} Tabs · ${lv.comet.rss_gb} GB`;
+            pill.className = 'ram-pill ' + (lv.comet.rss_gb > 6 ? 'warn' : 'good');
+          }
+          const cntLive = document.getElementById('cnt-live');
+          if (cntLive) cntLive.textContent = liveTabs.length;
+        }
+        const q = document.getElementById('searchInput').value.trim();
+        if (currentTab === 'live' && !q && !(isAutoPoll && checkedIds.size > 0)) {
+          renderLive();
+        }
+      } catch {} finally {
+        _livePollInFlight = false;
+      }
+    }
+
     async function refreshAll(isAutoPoll = false) {
-      const [ov, lv] = await Promise.all([api('/api/overview'), api('/api/live')]);
-      overview = ov;
-      liveTabs = lv.tabs || [];
-      renderChrome();
       const q = document.getElementById('searchInput').value.trim();
-      // During background 20s poll, don't jump/re-render while user is actively selecting, stepping through, or searching
-      if (isAutoPoll && (checkedIds.size > 0 || openedIds.size > 0 || q.length > 0)) return;
-      renderCurrent();
+      const skipRender = isAutoPoll && (checkedIds.size > 0 || openedIds.size > 0 || q.length > 0);
+      // Paint overview + active view in parallel; populate batch-strip slot cleanly once overview arrives.
+      const ovPromise = api('/api/overview').then(ov => {
+        overview = ov;
+        renderChrome();
+        const slot = document.getElementById('batchStripSlot');
+        if (slot && currentTab === 'ghost' && !document.getElementById('searchInput').value.trim()) {
+          slot.innerHTML = renderRecentBatchesStrip();
+        }
+      });
+      const viewPromise = (!skipRender && currentTab === 'ghost' && !q) ? renderCurrent() : null;
+      await ovPromise;
+      if (viewPromise) await viewPromise;
+      else if (!skipRender) await renderCurrent();
+      if (currentTab === 'live') {
+        refreshLiveAsync(isAutoPoll);
+      } else {
+        setTimeout(() => refreshLiveAsync(isAutoPoll), 0);
+      }
     }
 
     function renderChrome() {
@@ -1578,7 +1631,7 @@
       document.getElementById('sbDomains').innerHTML = (s.top_domains || []).slice(0, 10).map(x => `
         <div class="sb-item ${activeFilter.domain===x.domain ? 'active' : ''}" onclick="filterGhost('domain','${esc(x.domain)}')">
           <div class="sb-item-left">
-            <img class="mini-fav" src="${favUrl(x.domain)}" onerror="this.style.display='none'" />
+            <img class="mini-fav" loading="lazy" decoding="async" src="${favUrl(x.domain)}" onerror="this.style.display='none'" />
             <span>${esc(x.domain)}</span>
           </div>
           <span class="sb-count">${x.count}</span>
@@ -1663,8 +1716,8 @@
                 if (!p) return `<div class="bt-slot"></div>`;
                 const tu = getThumbUrl(p);
                 return tu
-                  ? `<div class="bt-slot"><img class="shot" loading="lazy" src="${esc(tu)}" onerror="this.outerHTML='<img class=fav src=${esc(favUrl(p.domain))}>'" /></div>`
-                  : `<div class="bt-slot"><img class="fav" src="${favUrl(p.domain)}" onerror="this.style.display='none'" /></div>`;
+                  ? `<div class="bt-slot"><img class="shot" loading="lazy" decoding="async" src="${esc(tu)}" onerror="this.outerHTML='<img class=fav src=${esc(favUrl(p.domain))}>'" /></div>`
+                  : `<div class="bt-slot"><img class="fav" loading="lazy" decoding="async" src="${favUrl(p.domain)}" onerror="this.style.display='none'" /></div>`;
               }).join('');
               return `
                 <div class="batch-card ${isAct ? 'active-batch' : ''}"
@@ -1689,11 +1742,12 @@
       `;
     }
 
-    function renderQueueToolbar(items) {
+    function renderQueueToolbar(items, totalOverride = 0) {
       const nonLive = items.filter(it => !it._live && it.id);
       if (!nonLive.length) return '';
+      const totalCount = totalOverride > nonLive.length ? totalOverride : nonLive.length;
       const openedInView = nonLive.filter(it => openedIds.has(Number(it.id))).length;
-      const nextRemaining = nonLive.length - openedInView;
+      const nextRemaining = totalCount - openedInView;
       const hasSel = checkedIds.size > 0;
       return `
         <div class="queue-bar ${hasSel ? 'has-sel' : ''}">
@@ -1711,15 +1765,24 @@
             <button class="sm" onclick="selectVisibleBatch(5)" title="Nächste 5 Tabs markieren (Tipp: Shift+Klick für Bereiche)">☑️ Nächste 5 wählen</button>
           `}
           ${openedInView > 0 ? `<button class="sm" onclick="resetOpenedMarks()">↺ ${openedInView} ✓ leeren</button>` : ''}
-          <span class="queue-stat">${openedInView}/${nonLive.length} aktiviert · Taste N = Nächster</span>
+          <span class="queue-stat">${openedInView}/${totalCount} aktiviert · Taste N = Nächster</span>
         </div>
       `;
     }
 
-    function renderVisualCardsOrList(items, groupByTime = false) {
+    function countBuckets(items) {
+      const totals = {};
+      for (const it of items) {
+        const b = timeBucket(it.frozen_at || it.created_at);
+        totals[b] = (totals[b] || 0) + 1;
+      }
+      return totals;
+    }
+
+    function renderVisualCardsOrList(items, groupByTime = false, totalOverride = 0, bucketTotals = null) {
       if (!items.length) return '<div class="empty">Keine Einträge gefunden.</div>';
 
-      const toolbarHtml = renderQueueToolbar(items);
+      const toolbarHtml = renderQueueToolbar(items, totalOverride);
 
       const renderCard = (it, idx) => {
         const isLive = !!it._live;
@@ -1741,8 +1804,8 @@
               }
               <div class="l-thumb">
                 ${tUrl
-                  ? `<img class="shot" loading="lazy" src="${esc(tUrl)}" onerror="this.outerHTML='<img class=fav-big src=${esc(favUrl(it.domain))}>'" />`
-                  : `<img class="fav-big" src="${favUrl(it.domain)}" onerror="this.style.display='none'" />`
+                  ? `<img class="shot" loading="lazy" decoding="async" src="${esc(tUrl)}" onerror="this.outerHTML='<img class=fav-big src=${esc(favUrl(it.domain))}>'" />`
+                  : `<img class="fav-big" loading="lazy" decoding="async" src="${favUrl(it.domain)}" onerror="this.style.display='none'" />`
                 }
               </div>
               <div class="l-main">
@@ -1777,10 +1840,10 @@
             <div class="v-thumb">
               ${!isLive ? `<div class="card-check ${isChecked?'checked':''}" onclick="toggleCheck(${it.id}, ${idx}, event)" title="Auswählen (Shift+Klick für Bereich)">${isChecked ? '✓' : ''}</div>` : ''}
               ${tUrl
-                ? `<img class="shot" loading="lazy" src="${esc(tUrl)}" onerror="this.parentElement.querySelector('.v-fallback-hidden')?.classList.remove('v-fallback-hidden'); this.remove();" />`
+                ? `<img class="shot" loading="lazy" decoding="async" src="${esc(tUrl)}" onerror="this.parentElement.querySelector('.v-fallback-hidden')?.classList.remove('v-fallback-hidden'); this.remove();" />`
                 : `<div class="v-fallback" style="--fb-c1:${c1};--fb-c2:${c2}">
                      <div class="v-fb-head">
-                       <img src="${favUrl(it.domain)}" onerror="this.style.display='none'" />
+                       <img loading="lazy" decoding="async" src="${favUrl(it.domain)}" onerror="this.style.display='none'" />
                        <span class="v-fb-dom">${esc(it.domain)}</span>
                      </div>
                      <div class="v-fb-snippet">${esc((formatFallbackSnippet(it) || '').slice(0, 180))}</div>
@@ -1788,7 +1851,7 @@
               }
               ${isLive ? `<span class="thumb-badge-live">● LIVE W${it.window_idx}</span>` : ''}
               ${!isLive && (it.frozen_at || it.created_at) ? `<span class="thumb-badge-time">${fmtTime(it.frozen_at || it.created_at)}</span>` : ''}
-              ${tUrl ? `<span class="thumb-badge-domain"><img src="${favUrl(it.domain)}" onerror="this.style.display='none'" />${esc(it.domain)}</span>` : ''}
+              ${tUrl ? `<span class="thumb-badge-domain"><img loading="lazy" decoding="async" src="${favUrl(it.domain)}" onerror="this.style.display='none'" />${esc(it.domain)}</span>` : ''}
             </div>
             <div class="v-body">
               <div class="v-title" title="${esc(it.title)}">${it.pinned ? '📌 ' : ''}${esc(it.title || it.url)}</div>
@@ -1826,9 +1889,39 @@
       return toolbarHtml + order
         .filter(b => groups[b]?.length)
         .map(b => `
-          <div class="section-divider">${b} · ${groups[b].length}</div>
+          <div class="section-divider">${b} · ${bucketTotals && bucketTotals[b] ? bucketTotals[b] : groups[b].length}</div>
           <div class="${wrapCls}">${groups[b].map(([it, idx]) => renderCard(it, idx)).join('')}</div>
         `).join('');
+    }
+
+    function disconnectGhostMoreObserver() {
+      if (_ghostMoreObserver) {
+        _ghostMoreObserver.disconnect();
+        _ghostMoreObserver = null;
+      }
+    }
+
+    function setupGhostLoadMore(totalCount, showStrip) {
+      disconnectGhostMoreObserver();
+      const sentinel = document.getElementById('ghostLoadMore');
+      if (!sentinel || _ghostShownLimit >= totalCount || !('IntersectionObserver' in window)) return;
+      _ghostMoreObserver = new IntersectionObserver((entries) => {
+        if (!entries.some(e => e.isIntersecting)) return;
+        disconnectGhostMoreObserver();
+        _ghostShownLimit = Math.min(totalCount, _ghostShownLimit + 48);
+        const contentEl = document.getElementById('content');
+        if (!contentEl) return;
+        const shown = searchResults.slice(0, _ghostShownLimit);
+        const bucketTotals = countBuckets(searchResults);
+        contentEl.innerHTML =
+          (showStrip ? `<div id="batchStripSlot">${renderRecentBatchesStrip()}</div>` : '') +
+          renderVisualCardsOrList(shown, !activeFilter.folder, totalCount, bucketTotals) +
+          (_ghostShownLimit < totalCount
+            ? `<div id="ghostLoadMore" class="load-more-sentinel" style="text-align:center;padding:18px;color:var(--muted);font-size:12.5px">Weitere ${totalCount - _ghostShownLimit} Tabs laden…</div>`
+            : '');
+        setupGhostLoadMore(totalCount, showStrip);
+      }, { rootMargin: '420px 0px' });
+      _ghostMoreObserver.observe(sentinel);
     }
 
     async function renderGhostTabs() {
@@ -1850,11 +1943,21 @@
       const res = await api('/api/search?' + params.toString());
       searchResults = res.items || [];
       selectedIdx = 0;
+      _ghostShownLimit = 48;
       document.getElementById('searchMeta').textContent = `${res.count} · ${res.elapsed_ms} ms`;
       const showStrip = !activeFilter.tag && !activeFilter.domain && !activeFilter.session_id;
-      document.getElementById('content').innerHTML =
-        (showStrip ? renderRecentBatchesStrip() : '') +
-        renderVisualCardsOrList(searchResults, !activeFilter.folder);
+      const shown = searchResults.slice(0, _ghostShownLimit);
+      const bucketTotals = countBuckets(searchResults);
+      const hasMore = searchResults.length > _ghostShownLimit;
+      const contentEl = document.getElementById('content');
+      contentEl.dataset.totalItems = String(searchResults.length);
+      contentEl.innerHTML =
+        (showStrip ? `<div id="batchStripSlot">${renderRecentBatchesStrip()}</div>` : '') +
+        renderVisualCardsOrList(shown, !activeFilter.folder, searchResults.length, bucketTotals) +
+        (hasMore
+          ? `<div id="ghostLoadMore" class="load-more-sentinel" style="text-align:center;padding:18px;color:var(--muted);font-size:12.5px">Weitere ${searchResults.length - _ghostShownLimit} Tabs laden…</div>`
+          : '');
+      setupGhostLoadMore(searchResults.length, showStrip);
     }
 
     async function renderUnifiedSearch(q) {
@@ -3334,8 +3437,12 @@
     }
 
     const _contentNode = document.getElementById('content');
+    let _thumbMutTimer = null;
     if (_contentNode && 'MutationObserver' in window) {
-      new MutationObserver(() => observeMissingThumbs()).observe(_contentNode, { childList: true, subtree: true });
+      new MutationObserver(() => {
+        if (_thumbMutTimer) return;
+        _thumbMutTimer = setTimeout(() => { _thumbMutTimer = null; observeMissingThumbs(); }, 120);
+      }).observe(_contentNode, { childList: true });
     }
 
     let backfillPollTimer = null;

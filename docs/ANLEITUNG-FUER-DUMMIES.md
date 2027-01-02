@@ -1,7 +1,7 @@
 # Ghost-Tab OS — Die Anleitung für Dummies 👻⚡
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v2.0.4` · **Stand:** 01.01.2027 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v2.0.4` · **Stand:** 02.01.2027 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 > **Für wen ist diese Anleitung?**  
