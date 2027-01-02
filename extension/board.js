@@ -1701,6 +1701,7 @@ function renderMain() {
   disposeWindows = null;
   _extThumbObserver?.disconnect();
   delete board.dataset.totalItems;
+  delete board.dataset.virtualized;
   const lang = getLang(settings?.lang);
   const q = document.getElementById('searchInput').value.trim().toLowerCase();
   const nextKey = JSON.stringify([currentTab, q, filter, settings.viewMode]);
@@ -3958,6 +3959,7 @@ function renderSessionsExplorer(container, stageActions, lang) {
 
 function renderItemsContainer(container, items, groupByTime, scrollTop) {
   container.dataset.totalItems = items.length;
+  container.dataset.virtualized = items.length ? '1' : '0';
   currentVisibleGhosts = items;
   const lang = getLang(settings?.lang);
   if (selectMode || selectedIds.size > 0) {

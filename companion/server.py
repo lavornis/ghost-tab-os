@@ -291,6 +291,17 @@ _LOCAL = r"(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?"
 _EXTENSION = re.compile(r"(?:chrome|moz)-extension://[a-z0-9_-]+", re.I)
 
 
+def _ai_error_status(exc: Exception) -> int:
+    if isinstance(exc, ValueError):
+        return 400
+    msg = str(exc).lower()
+    if isinstance(exc, (TimeoutError, OSError)) or "connection failed" in msg or "timed out" in msg:
+        return 503
+    if msg.startswith("http "):
+        return 502
+    return 500
+
+
 def _local(value):
     match = re.fullmatch(_LOCAL, value, re.I)
     return bool(match and (not match[1] or int(match[1]) <= 65535))
@@ -882,7 +893,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                     )
                     self._send_json(res, status=200 if res.get("ok") else 400)
                 except Exception as exc:
-                    self._send_json({"ok": False, "error": str(exc)}, status=500)
+                    self._send_json({"ok": False, "error": str(exc)}, status=_ai_error_status(exc))
                 return
 
             if path == "/api/ai/organize":
@@ -898,7 +909,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                     )
                     self._send_json(res, status=200 if res.get("ok") else 400)
                 except Exception as exc:
-                    self._send_json({"ok": False, "error": str(exc)}, status=500)
+                    self._send_json({"ok": False, "error": str(exc)}, status=_ai_error_status(exc))
                 return
 
             if path == "/api/ai/apply-organization":
@@ -909,7 +920,7 @@ class TabOSHandler(BaseHTTPRequestHandler):
                     )
                     self._send_json(res)
                 except Exception as exc:
-                    self._send_json({"ok": False, "error": str(exc)}, status=500)
+                    self._send_json({"ok": False, "error": str(exc)}, status=_ai_error_status(exc))
                 return
 
             if path == "/api/reaper/tick":
