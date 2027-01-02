@@ -30,6 +30,8 @@ jobs:
             node --input-type=module --check < "$f"
           done
           ! grep -nE "onclick=|onchange=|oninput=" extension/*.html
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -v
       - name: Package Chrome Extension ZIP
         run: |
           VER=$(cat VERSION | tr -d '[:space:]')

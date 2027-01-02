@@ -23,10 +23,12 @@ jobs:
           node-version: "22"
       - name: Validate Extension JS & Python syntax
         run: |
-          python3 -m py_compile companion/*.py scripts/*.py
+          python3 -m py_compile companion/*.py scripts/*.py tests/*.py
           for f in extension/*.js; do
             node --input-type=module --check < "$f"
           done
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -v
       - name: Run sync_docs.py
         run: python3 scripts/sync_docs.py
       - name: Commit updated docs if changed

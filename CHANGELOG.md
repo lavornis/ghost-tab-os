@@ -1,5 +1,24 @@
 # Changelog
 
+## v3.0.0 (2027-01-02) — Performance- & Security-Architektur (24× Backend, 20k-Virtualisierung & strikter CSRF-Schutz)
+
+- **24× schnellerer Companion-Server & Vault-Engine (`companion/server.py`, `companion/vault.py`, `companion/installer.py`):**
+  - Serialisierter Read-Only-Snapshot-Cache (`VaultResponses`), invalidiert über SQLite `PRAGMA data_version` (erkennt externe WAL-Writes sofort ohne Stale-Reads und hält den Lock nie über Netzwerk-/Export-I/O).
+  - Ein-Abfrage-Window-Function-SQL (`ROW_NUMBER()` + `itertools.groupby`) für `/api/clusters` und `/api/recent-batches`.
+  - Kompakteres JSON, Gzip-Level 5, `ETag` / `304 Not Modified`, `LocalServer(request_queue_size=128)`, Lazy-Module-Imports (doppelt so schneller Start: `501 ms → 251 ms`), niedrigerer SQLite-Page-Cache (`-28 %` Idle- / `-34 %` Peak-RAM) und atomare `config.json`-Schreibvorgänge.
+  - Präzise HTTP-Fehlercodes für KI-Endpunkte (`_ai_error_status`: `503` bei Timeout/Unerreichbarkeit, `502` bei Upstream-HTTP-Fehlern, `400` bei ungültiger Eingabe).
+- **Strikte Security-Härtung (`companion/server.py`):**
+  - Exaktes Loopback-Matching für `Host`/`Origin` (`_local()` mit Port-Validierung; blockiert Prefix-Spoofs wie `http://localhost.evil.example`).
+  - Strenge Single-Header-Prüfungen (`Host`, `Origin`, `Sec-Fetch-Site`, `application/json`) inkl. Origin-Schutz für `GET /api/export`, `GET /api/backups/download` und `OPTIONS`.
+  - Durchgängige Security-Header (`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Vary: Origin, Accept-Encoding`) sowie Allowlist-Prüfung für `/api/item-action`.
+- **6,7× schnellere Extension mit 20k-Virtualisierung (`extension/windowed.js`, `extension/board.js`, `extension/styles.css`):**
+  - Neues modulares `windowed.js` rendert nur sichtbare Zeilen mit `ResizeObserver`, Scroll-Anchor-Erhalt bei Spaltenwechsel, `WeakMap`-Event-Delegation, ARIA-Listitem-Attributen (`role="listitem"`, `aria-posinset`, `aria-setsize`), `@container`-Listenlayout, `:focus-visible` und `prefers-reduced-motion`.
+  - 20.000 Tabs laden in `~734 ms` statt `4.921 ms` (`-85 %`), bei `382` statt `340.697` DOM-Knoten (`-99,89 %`) und halbiertem JS-Heap (`-53,5 %`).
+- **Optimierte Companion-Web-UI (`companion/ui.html`):**
+  - Progressives 48-Karten-Slicing mit `IntersectionObserver`-Nachladen bei korrekten Gesamt-Bucket-Zählern (`countBuckets()`), nicht-blockierendes `refreshLiveAsync()`, gedrosselter `MutationObserver`, Lazy-Favicons und `content-visibility: auto`.
+- **Automatisierte Test-Suite (`tests/test_potenz_core.py`, CI):**
+  - Neue stdlib-`unittest`-Suite für Loopback-Matching, AI-Fehlercodes, Security-Header, `ETag 304`, CSRF-Prefix-Spoof-Abwehr (`POST`/`GET`/`OPTIONS`), `item-action`-Allowlist, `PRAGMA data_version`-Cache-Invalidierung und UI-Bucket-Summen.
+
 ## v2.0.4 (2027-01-01) — Harte Timeouts & Fenster-Isolation für „👻 Sofort auslagern“
 
 - **Bugfix — Sofort-Auslagern hängt bei vielen / minimierten / Fehler-Fenstern (`extension/background.js`):** `manualOffloadNow()` umschließt blockierende Chrome-API-Aufrufe mit `withTimeout()` (`isTabPlayingMedia` 800 ms, `extractPageMeta` 900 ms, `captureVisibleTab` 1200 ms), überspringt Live-Screenshots für minimierte/Hintergrund-Fenster (`skipLiveCapture`), prüft Medienschutz pro Fenster parallel, verarbeitet Tab-Metadaten in 6er-Blöcken, isoliert jedes Fenster per `try/catch` (sodass z. B. SSL-`Datenschutzfehler`-Tabs den Lauf nicht abbrechen) und verhindert Doppelstarts via `_offloadInFlight`.
