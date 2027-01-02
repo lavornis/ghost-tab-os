@@ -6,7 +6,9 @@ Zero external dependencies. Sub-20ms full-text search over 250k+ tabs & bookmark
 
 from __future__ import annotations
 
-import hashlib
+from contextlib import closing
+from functools import wraps
+from itertools import groupby
 import json
 import os
 import re
@@ -88,7 +90,6 @@ def ensure_dirs() -> None:
 
 
 def load_config() -> dict[str, Any]:
-    ensure_dirs()
     cfg = dict(DEFAULT_CONFIG)
     if CONFIG_PATH.exists():
         try:
@@ -104,9 +105,14 @@ def load_config() -> dict[str, Any]:
 
 def save_config(cfg: dict[str, Any]) -> None:
     ensure_dirs()
-    tmp = CONFIG_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(CONFIG_PATH)
+    import tempfile
+    with tempfile.NamedTemporaryFile(mode="w", dir=DATA_DIR, encoding="utf-8", delete=False) as out:
+        tmp = Path(out.name)
+        json.dump(cfg, out, indent=2, ensure_ascii=False)
+    try:
+        tmp.replace(CONFIG_PATH)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def unwrap_url(url: str, title: str = "") -> tuple[str, str, bool]:
@@ -196,6 +202,7 @@ def auto_tags(url: str, domain: str, folder: str = "") -> str:
 
 
 def url_hash(url: str) -> str:
+    import hashlib
     return hashlib.sha256(url.encode("utf-8", errors="ignore")).hexdigest()[:32]
 
 
@@ -206,13 +213,12 @@ def get_conn(db_path: Path = DB_PATH) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA synchronous=NORMAL;")
     conn.execute("PRAGMA temp_store=MEMORY;")
-    conn.execute("PRAGMA cache_size=-32000;")  # 32 MB page cache
+    conn.execute("PRAGMA cache_size=-2048;")
     return conn
 
 
 def init_db(db_path: Path = DB_PATH) -> None:
-    conn = get_conn(db_path)
-    with conn:
+    with closing(get_conn(db_path)) as conn, conn:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS sessions (
@@ -286,7 +292,6 @@ def init_db(db_path: Path = DB_PATH) -> None:
             conn.execute("ALTER TABLE items ADD COLUMN thumb TEXT NOT NULL DEFAULT '';")
         if "tab_idx" not in cols:
             conn.execute("ALTER TABLE items ADD COLUMN tab_idx INTEGER NOT NULL DEFAULT 0;")
-    conn.close()
 
 
 def upsert_item(
@@ -384,7 +389,20 @@ def _build_fts_query(raw: str) -> str:
     return " AND ".join(parts)
 
 
+def _read_query(query):
+    """Borrow the server's locked read snapshot or own a short-lived CLI connection."""
+    @wraps(query)
+    def run(*args, conn=None, **kwargs):
+        if conn is not None:
+            return query(conn, *args, **kwargs)
+        with closing(get_conn()) as local:
+            return query(local, *args, **kwargs)
+    return run
+
+
+@_read_query
 def search_items(
+    conn,
     query: str = "",
     *,
     kind: str = "all",
@@ -396,7 +414,6 @@ def search_items(
     offset: int = 0,
 ) -> tuple[list[dict[str, Any]], float]:
     t0 = time.perf_counter()
-    conn = get_conn()
     where = ["i.status != 'trashed'"]
     params: list[Any] = []
 
@@ -481,12 +498,13 @@ def search_items(
             it["group_key"] = ""
             it["group_count"] = 1
 
-    conn.close()
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     return items_out, elapsed_ms
 
 
+@_read_query
 def get_constellation(
+    conn,
     *,
     item_id: int | None = None,
     session_id: str = "",
@@ -498,7 +516,6 @@ def get_constellation(
     Returns the complete visual tab constellation (window/session/folder/topic)
     ordered in original left-to-right browser tab order (`tab_idx ASC, id ASC`).
     """
-    conn = get_conn()
     highlight_id = int(item_id) if item_id else 0
     gtype = ""
     gkey = ""
@@ -510,7 +527,6 @@ def get_constellation(
             (highlight_id,),
         ).fetchone()
         if not row:
-            conn.close()
             return {"ok": False, "error": "Item not found", "items": []}
         if row["session_id"]:
             cnt = conn.execute(
@@ -577,7 +593,6 @@ def get_constellation(
             (domain.lower(), int(limit)),
         ).fetchall()
 
-    conn.close()
     items_list = [dict(r) for r in rows]
     parked_count = sum(1 for it in items_list if it.get("status") != "thawed")
     return {
@@ -592,13 +607,13 @@ def get_constellation(
     }
 
 
-def list_folder_view(prefix: str = "", limit: int = 120, offset: int = 0) -> dict[str, Any]:
+@_read_query
+def list_folder_view(conn, prefix: str = "", limit: int = 120, offset: int = 0) -> dict[str, Any]:
     """
     Returns immediate child subfolders (with recursive counts) and direct items for a folder prefix.
     Supports seamless tree browsing over 3,600+ bookmark folders in < 15ms.
     """
     t0 = time.perf_counter()
-    conn = get_conn()
     clean_prefix = prefix.strip("/")
 
     if not clean_prefix:
@@ -667,7 +682,6 @@ def list_folder_view(prefix: str = "", limit: int = 120, offset: int = 0) -> dic
             (limit, offset),
         ).fetchall()
 
-    conn.close()
     parts = [p for p in clean_prefix.split("/") if p]
     breadcrumbs = []
     acc = ""
@@ -687,16 +701,15 @@ def list_folder_view(prefix: str = "", limit: int = 120, offset: int = 0) -> dic
     }
 
 
-def search_folders(q: str = "", limit: int = 40, db_path: Path | None = None) -> dict[str, Any]:
+def search_folders(q: str = "", limit: int = 40, db_path: Path | None = None, *, conn=None) -> dict[str, Any]:
     """Search bookmark folder paths at any nesting depth with recursive counts and relevance ranking."""
+    if conn is None:
+        with closing(get_conn(db_path or DB_PATH)) as local:
+            return search_folders(q, limit, conn=local)
     t0 = time.perf_counter()
-    conn = get_conn(db_path or DB_PATH)
-    try:
-        rows = conn.execute(
-            "SELECT folder, COUNT(*) AS cnt FROM items WHERE status != 'trashed' AND kind='bookmark' AND folder != '' GROUP BY folder"
-        ).fetchall()
-    finally:
-        conn.close()
+    rows = conn.execute(
+        "SELECT folder, COUNT(*) AS cnt FROM items WHERE status != 'trashed' AND kind='bookmark' AND folder != '' GROUP BY folder"
+    ).fetchall()
 
     totals: dict[str, int] = {}
     for raw_path, cnt in rows:
@@ -751,7 +764,8 @@ def search_folders(q: str = "", limit: int = 40, db_path: Path | None = None) ->
     }
 
 
-def get_folder_preview(folder: str, limit: int = 30) -> dict[str, Any]:
+@_read_query
+def get_folder_preview(conn, folder: str, limit: int = 30) -> dict[str, Any]:
     """
     Fast hover-preview for any bookmark folder: returns up to `limit` direct links
     (falling back to recursive links if the folder only contains subfolders) with
@@ -759,7 +773,6 @@ def get_folder_preview(folder: str, limit: int = 30) -> dict[str, Any]:
     """
     t0 = time.perf_counter()
     clean = folder.strip("/")
-    conn = get_conn()
     direct_cnt = conn.execute(
         "SELECT COUNT(*) FROM items WHERE status != 'trashed' AND kind='bookmark' AND folder = ?",
         (clean,),
@@ -791,7 +804,6 @@ def get_folder_preview(folder: str, limit: int = 30) -> dict[str, Any]:
             """,
             (f"{clean}/%", int(limit)),
         ).fetchall()
-    conn.close()
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     return {
         "ok": True,
@@ -804,44 +816,39 @@ def get_folder_preview(folder: str, limit: int = 30) -> dict[str, Any]:
     }
 
 
-def get_recent_batches(limit: int = 12) -> list[dict[str, Any]]:
+@_read_query
+def get_recent_batches(conn, limit: int = 12) -> list[dict[str, Any]]:
     """
     Groups currently parked (not yet thawed) ghost_tabs by their folder/stack name
     and returns up to 40 ordered tabs per stack for instant visual browser-window
     hover previews and 1-click full-constellation restore.
     """
-    conn = get_conn()
     rows = conn.execute(
         """
-        SELECT
-            CASE WHEN folder != '' THEN folder ELSE 'Eingefroren' END AS stack_name,
-            COUNT(*) AS cnt,
-            MAX(COALESCE(NULLIF(frozen_at, 0), created_at)) AS latest_ts,
-            MAX(session_id) AS sid
-        FROM items
-        WHERE status NOT IN ('trashed', 'thawed') AND kind = 'ghost_tab'
-        GROUP BY stack_name
-        ORDER BY latest_ts DESC
-        LIMIT ?
+        WITH parked AS (
+            SELECT id, CASE WHEN folder != '' THEN folder ELSE 'Eingefroren' END AS stack,
+                   COALESCE(NULLIF(frozen_at, 0), created_at) AS ts, session_id,
+                   CASE WHEN tab_idx > 0 THEN tab_idx ELSE 99999 END AS pos
+            FROM items WHERE status NOT IN ('trashed', 'thawed') AND kind='ghost_tab'
+        ), recent AS (
+            SELECT stack, COUNT(*) AS cnt, MAX(ts) AS latest_ts, MAX(session_id) AS sid
+            FROM parked GROUP BY stack ORDER BY latest_ts DESC, stack DESC LIMIT ?
+        ), ranked AS (
+            SELECT p.id, r.*, ROW_NUMBER() OVER (
+                PARTITION BY p.stack ORDER BY p.pos, p.ts DESC, p.id
+            ) AS rn
+            FROM parked p JOIN recent r USING(stack)
+        )
+        SELECT r.*, i.title, i.url, i.domain, i.thumb, i.excerpt, i.tab_idx, i.window_idx
+        FROM ranked r JOIN items i ON i.id=r.id
+        WHERE rn <= 40 ORDER BY latest_ts DESC, stack DESC, rn
         """,
         (int(limit),),
-    ).fetchall()
-
-    batches: list[dict[str, Any]] = []
-    for r in rows:
-        sname = r["stack_name"]
-        items = conn.execute(
-            """
-            SELECT id, title, url, domain, thumb, excerpt, tab_idx, window_idx, frozen_at, created_at
-            FROM items
-            WHERE status NOT IN ('trashed', 'thawed') AND kind = 'ghost_tab'
-              AND (CASE WHEN folder != '' THEN folder ELSE 'Eingefroren' END) = ?
-            ORDER BY CASE WHEN tab_idx > 0 THEN tab_idx ELSE 99999 END ASC,
-                     COALESCE(NULLIF(frozen_at, 0), created_at) DESC, id ASC
-            LIMIT 40
-            """,
-            (sname,),
-        ).fetchall()
+    )
+    batches = []
+    for sname, group in groupby(rows, key=lambda row: row["stack"]):
+        items = list(group)
+        r = items[0]
         dom_counts: dict[str, int] = {}
         for it in items:
             d = it["domain"] or ""
@@ -873,18 +880,54 @@ def get_recent_batches(limit: int = 12) -> list[dict[str, Any]]:
                 "tabs": compact_tabs,
             }
         )
-    conn.close()
     return batches
 
 
-def get_stats() -> dict[str, Any]:
-    conn = get_conn()
+@_read_query
+def get_clusters(conn) -> list[dict[str, Any]]:
+    """Rank narrow rows first. Fetch excerpts only for the selected previews."""
+    rows = conn.execute("""
+        WITH ranked AS (
+            SELECT id, domain, COUNT(*) OVER (PARTITION BY domain) AS cnt,
+                   ROW_NUMBER() OVER (PARTITION BY domain ORDER BY frozen_at DESC, id) AS rn
+            FROM items WHERE status != 'trashed' AND kind='ghost_tab' AND domain != ''
+        ), top AS (
+            SELECT domain FROM ranked WHERE rn=1 ORDER BY cnt DESC, domain DESC LIMIT 24
+        )
+        SELECT i.id, i.title, i.url, i.frozen_at, i.tags, i.excerpt, i.thumb, i.domain, r.cnt
+        FROM ranked r JOIN items i ON i.id=r.id
+        WHERE rn <= 10 AND r.domain IN (SELECT domain FROM top)
+        ORDER BY cnt DESC, r.domain DESC, rn
+    """)
+    clusters = []
+    for domain, group in groupby(rows, key=lambda row: row["domain"]):
+        items = [dict(row) for row in group]
+        count = items[0]["cnt"]
+        for item in items:
+            del item["cnt"]
+        clusters.append({"domain": domain, "count": count, "items": items})
+    return clusters
+
+
+@_read_query
+def get_stats(conn, *, counts_only=False) -> dict[str, Any]:
     counts = dict(
         conn.execute(
             "SELECT kind, COUNT(*) FROM items WHERE status != 'trashed' AND NOT (kind='ghost_tab' AND status='thawed') GROUP BY kind"
         ).fetchall()
     )
     sessions_cnt = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+    db_mb = round(DB_PATH.stat().st_size / (1024 * 1024), 2) if DB_PATH.exists() else 0.0
+    stats = {
+        "ghost_tabs": counts.get("ghost_tab", 0),
+        "bookmarks": counts.get("bookmark", 0),
+        "archive": counts.get("archive", 0),
+        "total": sum(counts.values()),
+        "sessions_count": sessions_cnt,
+        "db_mb": db_mb,
+    }
+    if counts_only:
+        return stats
     top_domains = [
         {"domain": r[0], "count": r[1]}
         for r in conn.execute(
@@ -914,20 +957,13 @@ def get_stats() -> dict[str, Any]:
             """
         ).fetchall()
     ]
-    conn.close()
-    db_mb = round(DB_PATH.stat().st_size / (1024 * 1024), 2) if DB_PATH.exists() else 0.0
     return {
-        "ghost_tabs": counts.get("ghost_tab", 0),
-        "bookmarks": counts.get("bookmark", 0),
-        "archive": counts.get("archive", 0),
-        "total": sum(counts.values()),
-        "sessions_count": sessions_cnt,
-        "db_mb": db_mb,
+        **stats,
         "top_domains": top_domains,
         "top_folders": top_folders,
         "top_tags": top_tags,
         "sessions": sessions,
-        "recent_batches": get_recent_batches(12),
+        "recent_batches": get_recent_batches(12, conn=conn),
     }
 
 

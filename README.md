@@ -1,7 +1,7 @@
 # <img src="docs/store-assets/store-icon-128x128.png" width="38" align="absmiddle" alt="Ghost-Tab OS" /> Ghost-Tab OS — Visual Zero-RAM Tab & Bookmark Suite
 
 <!-- AUTO:VERSION_BADGE:START -->
-> **Aktuelle Version:** `v2.0.4` · **Stand:** 01.01.2027 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
+> **Aktuelle Version:** `v2.0.4` · **Stand:** 02.01.2027 · **Repository:** `https://github.com/lavornis/ghost-tab-os` *(wird automatisch über `scripts/sync_docs.py` & GitHub Actions aktuell gehalten)*
 <!-- AUTO:VERSION_BADGE:END -->
 
 **Behalte 1.000+ Tabs und 200.000+ Lesezeichen mit echten Seiten-Vorschaubildern, < 10 ms Volltextsuche, Obsidian-Sync & KI-MCP-Server — bei ~0 MB Browser-RAM. 100 % lokal, kostenlos, ohne Account.**
